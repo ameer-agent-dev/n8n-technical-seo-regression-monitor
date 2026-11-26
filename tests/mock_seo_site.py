@@ -20,6 +20,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import re
 import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -27,6 +28,7 @@ from typing import Any
 
 HOST = os.environ.get("MOCK_SEO_HOST", "0.0.0.0")
 PORT = int(os.environ.get("MOCK_SEO_PORT", "8109"))
+SAFE_HOST_RE = re.compile(r"^[A-Za-z0-9.-]+(?::\d{1,5})?$")
 
 VALID_MODES = {
     "healthy",
@@ -113,8 +115,10 @@ class MockSeoHandler(BaseHTTPRequestHandler):
         print(f"[{ts}] {self.address_string()} - {format % args}", flush=True)
 
     def _origin(self) -> str:
-        host_hdr = self.headers.get("Host") or f"proj09-mock-seo:{PORT}"
-        return f"http://{host_hdr}"
+        raw_host = (self.headers.get("Host") or "").strip()
+        if raw_host and SAFE_HOST_RE.fullmatch(raw_host):
+            return f"http://{raw_host}"
+        return f"http://proj09-mock-seo:{PORT}"
 
     def _send_bytes(
         self,
@@ -209,12 +213,13 @@ class MockSeoHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/sitemap.xml":
+            today = dt.date.today().isoformat()
             sitemap_xml = (
                 '<?xml version="1.0" encoding="UTF-8"?>\n'
                 '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-                f"  <url><loc>{origin}/</loc><lastmod>2026-11-26</lastmod></url>\n"
-                f"  <url><loc>{origin}/pricing</loc><lastmod>2026-11-26</lastmod></url>\n"
-                f"  <url><loc>{origin}/private-promo</loc><lastmod>2026-11-26</lastmod></url>\n"
+                f"  <url><loc>{origin}/</loc><lastmod>{today}</lastmod></url>\n"
+                f"  <url><loc>{origin}/pricing</loc><lastmod>{today}</lastmod></url>\n"
+                f"  <url><loc>{origin}/private-promo</loc><lastmod>{today}</lastmod></url>\n"
                 "</urlset>\n"
             )
             self._send_bytes(200, sitemap_xml.encode("utf-8"), "application/xml; charset=utf-8")

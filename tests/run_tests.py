@@ -7,7 +7,7 @@ Multi-Client Technical SEO Regression & Raw-vs-Rendered DOM/Canonical/Robots.txt
 Parallel-safe:
   - Uses scoped mock-sink channel `/webhook/p09` (never calls DELETE /messages globally)
   - Touches only `proj09_seo` Postgres schema and `p09:*` Redis keys
-  - Loads REDIS_PASSWORD from environment or ../.shared.env (never hardcoded)
+  - Loads REDIS_PASSWORD from environment or .env (never hardcoded)
 
 Scenarios verified against live local n8n + Playwright + Gotenberg + MinIO + Mailpit + Redis + Postgres:
   S1: Healthy mock site establishes clean SHA-256 baselines in proj09_seo.url_baselines,
@@ -31,6 +31,11 @@ Automatically writes tests/TEST_REPORT.md with real execution IDs, HTTP codes, h
 
 from __future__ import annotations
 
+import sys as _sys
+from pathlib import Path as _HelperPath
+if str(_HelperPath(__file__).resolve().parent) not in _sys.path:
+    _sys.path.insert(0, str(_HelperPath(__file__).resolve().parent))
+import _env_helpers as _envh
 import datetime as dt
 import json
 import os
@@ -57,19 +62,7 @@ DOMAIN_KEY = "mock-client-alpha"
 
 
 def _load_redis_password() -> str:
-    env_pw = os.environ.get("REDIS_PASSWORD", "").strip()
-    if env_pw:
-        return env_pw
-    for candidate in (REPO_DIR / ".env", WORKSPACE_ROOT / ".shared.env"):
-        if candidate.is_file():
-            for line in candidate.read_text(encoding="utf-8", errors="ignore").splitlines():
-                s = line.strip()
-                if not s or s.startswith("#") or "=" not in s:
-                    continue
-                k, v = s.split("=", 1)
-                if k.strip() == "REDIS_PASSWORD":
-                    return v.strip().strip('"').strip("'")
-    return ""
+    return _envh.get_env("REDIS_PASSWORD")
 
 
 def _http_json(
@@ -99,14 +92,7 @@ def _http_json(
 
 
 def _psql(sql: str, db: str = "n8n_portfolio", tuples_only: bool = True) -> str:
-    flags = ["-U", "n8n_admin", "-d", db, "-v", "ON_ERROR_STOP=1"]
-    if tuples_only:
-        flags.extend(["-t", "-A"])
-    cmd = ["wsl", "-d", "Ubuntu", "--", "docker", "exec", "-i", "shared-postgres", "psql", *flags]
-    proc = subprocess.run(cmd, input=sql, text=True, capture_output=True, check=False)
-    if proc.returncode != 0:
-        raise RuntimeError(f"psql failed ({proc.returncode}): {proc.stderr.strip()}")
-    return proc.stdout.strip()
+    return _envh.psql_exec(sql, default_container="p09-postgres", db=db, tuples_only=tuples_only)
 
 
 def _psql_json(sql: str, db: str = "n8n_portfolio") -> list[dict[str, Any]]:
@@ -118,51 +104,12 @@ def _psql_json(sql: str, db: str = "n8n_portfolio") -> list[dict[str, Any]]:
 
 
 def _redis_cli(*args: str) -> str:
-    redis_pw = _load_redis_password()
-    cmd = ["wsl", "-d", "Ubuntu", "--", "docker", "exec"]
-    if redis_pw:
-        cmd.extend(["-e", f"REDISCLI_AUTH={redis_pw}"])
-    cmd.extend(["shared-redis", "redis-cli", "--no-auth-warning", *args])
-    proc = subprocess.run(cmd, text=True, capture_output=True, check=False)
-    if proc.returncode != 0:
-        raise RuntimeError(f"redis-cli failed ({proc.returncode}): {proc.stderr.strip()}")
-    return proc.stdout.strip()
+    return _envh.redis_cli(*args, default_container="p09-redis")
 
 
 def _minio_object_exists(bucket: str, key: str) -> tuple[bool, int]:
-    safe_key = key.lstrip("/").replace("..", "")
-    cmd = [
-        "wsl",
-        "-d",
-        "Ubuntu",
-        "--",
-        "docker",
-        "exec",
-        "shared-minio",
-        "sh",
-        "-c",
-        f"test -e '/data/{bucket}/{safe_key}' && echo FOUND || echo MISSING",
-    ]
-    proc = subprocess.run(cmd, text=True, capture_output=True, check=False)
-    found = "FOUND" in proc.stdout
-    size_bytes = 0
-    if found:
-        cmd2 = [
-            "wsl",
-            "-d",
-            "Ubuntu",
-            "--",
-            "docker",
-            "exec",
-            "shared-minio",
-            "sh",
-            "-c",
-            f"du -sb '/data/{bucket}/{safe_key}' 2>/dev/null | cut -f1",
-        ]
-        p2 = subprocess.run(cmd2, text=True, capture_output=True, check=False)
-        if p2.returncode == 0 and p2.stdout.strip().isdigit():
-            size_bytes = int(p2.stdout.strip())
-    return found, size_bytes
+    """Verify object exists in MinIO via authenticated S3 HTTP HEAD."""
+    return _envh.s3_head_object(bucket, key)
 
 
 def _get_sink_p09_messages() -> list[dict[str, Any]]:

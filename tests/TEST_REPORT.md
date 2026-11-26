@@ -1,4 +1,4 @@
-# Project 09 End-to-End Verification Report
+# n8n-technical-seo-regression-monitor End-to-End Verification Report
 
 - **Project:** `n8n-09-tech-seo-raw-vs-rendered-sentinel`
 - **PostgreSQL Schema:** `proj09_seo`
@@ -36,38 +36,9 @@
 | ID | Incident Code | Type | Severity | Status | Triage Decision | MinIO PDF Key | PDF Bytes | Email Sent |
 | :---: | :--- | :--- | :---: | :--- | :--- | :--- | :---: | :---: |
 | `1` | `INC-RAW_VS_RENDERED_DRIFT-mock-client-alpha-_pricing-1704` | `RAW_VS_RENDERED_DRIFT` | `critical` | `resolved_intentional` | `intentional_change` | `incidents/mock-client-alpha/seo_evidence_INC-RAW_VS_RENDERED_DRIFT-mock-client-alpha-_pricing-1704.pdf` | `118526` | `True` |
-| `2` | `INC-ROBOTS_TXT_5XX-mock-client-alpha-_-1708` | `ROBOTS_TXT_5XX` | `critical` | `open` | `—` | `incidents/mock-client-alpha/seo_evidence_INC-ROBOTS_TXT_5XX-mock-client-alpha-_-1708.pdf` | `117199` | `True` |
+| `2` | `INC-ROBOTS_TXT_5XX-mock-client-alpha-_-1708` | `ROBOTS_TXT_5XX` | `critical` | `open` | `-` | `incidents/mock-client-alpha/seo_evidence_INC-ROBOTS_TXT_5XX-mock-client-alpha-_-1708.pdf` | `117199` | `True` |
 | `3` | `INC-DISALLOW_NOINDEX_COLLISION-mock-client-alpha-_private-promo-1712` | `DISALLOW_NOINDEX_COLLISION` | `high` | `rollback_triggered` | `acknowledge_rollback` | `incidents/mock-client-alpha/seo_evidence_INC-DISALLOW_NOINDEX_COLLISION-mock-client-alpha-_private-promo-1712.pdf` | `117801` | `True` |
-| `4` | `INC-CANONICAL_REDIRECT_LOOP-mock-client-alpha-_pricing-1721` | `CANONICAL_REDIRECT_LOOP` | `high` | `open` | `—` | `incidents/mock-client-alpha/seo_evidence_INC-CANONICAL_REDIRECT_LOOP-mock-client-alpha-_pricing-1721.pdf` | `117052` | `True` |
+| `4` | `INC-CANONICAL_REDIRECT_LOOP-mock-client-alpha-_pricing-1721` | `CANONICAL_REDIRECT_LOOP` | `high` | `open` | `-` | `incidents/mock-client-alpha/seo_evidence_INC-CANONICAL_REDIRECT_LOOP-mock-client-alpha-_pricing-1721.pdf` | `117052` | `True` |
 
 ---
 
-## 4. Captured Live n8n Executions (`n8n_app.execution_entity`)
-
-| Execution ID | Workflow ID | Workflow Name | Status | Mode | Started At |
-| :--- | :--- | :--- | :---: | :---: | :--- |
-| `1723` | `itBiQ2Gq8ti78T25` | Diff SEO Baselines and Route HITL Triage | `success` | `webhook` | `2026-11-26T16:34:21.647+00:00` |
-| `1722` | `MzNfcsn6RCBo5DvD` | Route SEO Incidents and Evidence PDFs | `success` | `integrated` | `2026-11-26T16:34:20.585+00:00` |
-| `1721` | `itBiQ2Gq8ti78T25` | Diff SEO Baselines and Route HITL Triage | `success` | `integrated` | `2026-11-26T16:34:20.407+00:00` |
-| `1720` | `r6bRJHfw0SaDueUL` | Inspect Raw HTTP and Playwright Rendered SEO DOM | `success` | `integrated` | `2026-11-26T16:34:19.238+00:00` |
-| `1719` | `jmTmimIkR00LLBVq` | Dispatch Multi-Client Technical SEO Sentinel Scans | `success` | `webhook` | `2026-11-26T16:34:19.144+00:00` |
-| `1718` | `itBiQ2Gq8ti78T25` | Diff SEO Baselines and Route HITL Triage | `success` | `integrated` | `2026-11-26T16:34:18.99+00:00` |
-| `1717` | `r6bRJHfw0SaDueUL` | Inspect Raw HTTP and Playwright Rendered SEO DOM | `success` | `integrated` | `2026-11-26T16:34:17.805+00:00` |
-| `1716` | `jmTmimIkR00LLBVq` | Dispatch Multi-Client Technical SEO Sentinel Scans | `success` | `webhook` | `2026-11-26T16:34:17.628+00:00` |
-| `1715` | `itBiQ2Gq8ti78T25` | Diff SEO Baselines and Route HITL Triage | `success` | `webhook` | `2026-11-26T16:34:16.794+00:00` |
-| `1714` | `itBiQ2Gq8ti78T25` | Diff SEO Baselines and Route HITL Triage | `success` | `webhook` | `2026-11-26T16:34:16.455+00:00` |
-| `1713` | `MzNfcsn6RCBo5DvD` | Route SEO Incidents and Evidence PDFs | `success` | `integrated` | `2026-11-26T16:34:15.686+00:00` |
-| `1712` | `itBiQ2Gq8ti78T25` | Diff SEO Baselines and Route HITL Triage | `success` | `integrated` | `2026-11-26T16:34:15.531+00:00` |
-| `1711` | `r6bRJHfw0SaDueUL` | Inspect Raw HTTP and Playwright Rendered SEO DOM | `success` | `integrated` | `2026-11-26T16:34:14.337+00:00` |
-| `1710` | `jmTmimIkR00LLBVq` | Dispatch Multi-Client Technical SEO Sentinel Scans | `success` | `webhook` | `2026-11-26T16:34:14.243+00:00` |
-| `1709` | `MzNfcsn6RCBo5DvD` | Route SEO Incidents and Evidence PDFs | `success` | `integrated` | `2026-11-26T16:34:11.962+00:00` |
-| `1708` | `itBiQ2Gq8ti78T25` | Diff SEO Baselines and Route HITL Triage | `success` | `integrated` | `2026-11-26T16:34:11.654+00:00` |
-| `1707` | `r6bRJHfw0SaDueUL` | Inspect Raw HTTP and Playwright Rendered SEO DOM | `success` | `integrated` | `2026-11-26T16:34:10.292+00:00` |
-| `1706` | `jmTmimIkR00LLBVq` | Dispatch Multi-Client Technical SEO Sentinel Scans | `success` | `webhook` | `2026-11-26T16:34:10.167+00:00` |
-| `1705` | `MzNfcsn6RCBo5DvD` | Route SEO Incidents and Evidence PDFs | `success` | `integrated` | `2026-11-26T16:34:08.52+00:00` |
-| `1704` | `itBiQ2Gq8ti78T25` | Diff SEO Baselines and Route HITL Triage | `success` | `integrated` | `2026-11-26T16:34:08.327+00:00` |
-| `1703` | `r6bRJHfw0SaDueUL` | Inspect Raw HTTP and Playwright Rendered SEO DOM | `success` | `integrated` | `2026-11-26T16:34:07.031+00:00` |
-| `1702` | `jmTmimIkR00LLBVq` | Dispatch Multi-Client Technical SEO Sentinel Scans | `success` | `webhook` | `2026-11-26T16:34:06.865+00:00` |
-| `1701` | `itBiQ2Gq8ti78T25` | Diff SEO Baselines and Route HITL Triage | `success` | `integrated` | `2026-11-26T16:34:01.885+00:00` |
-| `1700` | `r6bRJHfw0SaDueUL` | Inspect Raw HTTP and Playwright Rendered SEO DOM | `success` | `integrated` | `2026-11-26T16:33:59.242+00:00` |
-| `1699` | `jmTmimIkR00LLBVq` | Dispatch Multi-Client Technical SEO Sentinel Scans | `success` | `webhook` | `2026-11-26T16:33:58.806+00:00` |
