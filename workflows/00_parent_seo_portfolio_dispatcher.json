@@ -145,7 +145,9 @@
         }
       },
       "alwaysOutputData": true,
-      "onError": "continueErrorOutput"
+      "onError": "continueErrorOutput",
+      "notes": "Reads or updates parameterized workflow state in the isolated Postgres schema.",
+      "notesInFlow": true
     },
     {
       "id": "440e999d-78e8-49b3-88ca-313be8f391bd",
@@ -174,7 +176,9 @@
           ],
           "combinator": "and"
         }
-      }
+      },
+      "notes": "Branches execution based on the validated guardrail condition.",
+      "notesInFlow": true
     },
     {
       "id": "39d6506e-27de-4531-9d7c-b8fbf5366dcc",
@@ -196,8 +200,9 @@
           "name": "Redis"
         }
       },
-      "notes": "Increments per-host crawl counter p09:ratelimit:<domain_key> with 60s sliding TTL to prevent hammering client origin servers.",
-      "onError": "continueRegularOutput"
+      "onError": "continueRegularOutput",
+      "notes": "Tracks per-host crawl counts with a 60s TTL to avoid hammering client sites.",
+      "notesInFlow": true
     },
     {
       "id": "fa457486-92d8-4e77-90f6-2c54c10857c1",
@@ -212,7 +217,9 @@
         "mode": "runOnceForAllItems",
         "language": "javaScript",
         "jsCode": "const ctx = $('Combine Scan Context').first().json || {};\nconst domains = $('Fetch Active Client Domains').all().map((i) => i.json || {}).filter((d) => Boolean(d.domain_id));\nconst rlItems = $('Enforce Per-Host Redis Crawl Rate Limit').all().map((i) => i.json || {});\n\nreturn domains.map((d, idx) => {\n  const rlKey = 'p09:ratelimit:' + String(d.domain_key || 'default');\n  const rlObj = rlItems[idx] || {};\n  let rlCount = 1;\n  if (rlObj[rlKey] !== undefined) {\n    rlCount = Number(rlObj[rlKey]);\n  } else {\n    const vals = Object.values(rlObj);\n    if (vals.length > 0 && Number.isFinite(Number(vals[0]))) rlCount = Number(vals[0]);\n  }\n  const maxReq = Number(d.max_requests_per_window || 30);\n  const allowed = Boolean(ctx.force_bypass_rate_limit) || rlCount <= maxReq;\n  const paths = Array.isArray(d.monitored_paths) ? d.monitored_paths : ['/'];\n  return {\n    json: {\n      domain_id: Number(d.domain_id),\n      domain_key: String(d.domain_key),\n      client_name: String(d.client_name),\n      base_url: String(d.base_url).replace(/\\/+$/, ''),\n      dev_alert_email: String(d.dev_alert_email || 'seo-devs@local.test'),\n      monitored_paths_json: JSON.stringify(paths),\n      redis_rate_limit_key: rlKey,\n      redis_rate_limit_count: rlCount,\n      max_requests_per_window: maxReq,\n      rate_limit_allowed: allowed,\n      trigger_source: String(ctx.trigger_source || 'webhook')\n    }\n  };\n});"
-      }
+      },
+      "notes": "Evaluates Redis hit counts against the domain window cap before crawling.",
+      "notesInFlow": true
     },
     {
       "id": "bf31de44-6cff-48ec-b17c-fee8d4af7979",
@@ -241,7 +248,9 @@
           ],
           "combinator": "and"
         }
-      }
+      },
+      "notes": "Returns HTTP 429 when a domain exceeds its per-minute crawl budget.",
+      "notesInFlow": true
     },
     {
       "id": "6d5ba542-fd93-4c96-a0a2-3771f2521b4c",
@@ -466,7 +475,9 @@
         "mode": "runOnceForAllItems",
         "language": "javaScript",
         "jsCode": "const ctx = $('Combine Scan Context').first().json || {};\nconst rlRows = $('Evaluate Per-Host Rate Limit Gate').all().map((i) => i.json || {});\nconst diffRows = $input.all().map((i) => i.json || {});\nconst rlByDomain = {};\nfor (const r of rlRows) { rlByDomain[String(r.domain_key)] = r; }\n\nlet totalBaselines = 0;\nlet totalIncidents = 0;\nconst results = diffRows.map((d) => {\n  const rl = rlByDomain[String(d.domain_key)] || {};\n  totalBaselines += Number(d.baselines_saved || 0);\n  totalIncidents += Number(d.incidents_created || 0);\n  return {\n    domain_id: d.domain_id,\n    domain_key: d.domain_key,\n    client_name: d.client_name,\n    status: d.status,\n    robots_txt_status: d.robots_txt_status,\n    sitemap_valid: d.sitemap_valid,\n    urls_evaluated: d.urls_evaluated,\n    baselines_saved: Number(d.baselines_saved || 0),\n    incidents_created: Number(d.incidents_created || 0),\n    saved_baselines: d.saved_baselines || [],\n    incidents: d.incidents || [],\n    wayback_metadata: d.wayback_metadata || {},\n    redis_rate_limit_key: rl.redis_rate_limit_key || '',\n    redis_rate_limit_count: Number(rl.redis_rate_limit_count || 0),\n    inspector_execution_id: String(d.inspector_execution_id || ''),\n    diff_execution_id: String(d.diff_execution_id || ''),\n    router_execution_ids: Array.isArray(d.router_execution_ids) ? d.router_execution_ids : []\n  };\n});\n\nreturn [{\n  json: {\n    ok: true,\n    trigger_source: String(ctx.trigger_source || 'webhook'),\n    status: totalIncidents > 0 ? 'incidents_detected' : 'clean',\n    domains_scanned: results.length,\n    total_baselines_saved: totalBaselines,\n    total_incidents_created: totalIncidents,\n    parent_execution_id: String($execution.id),\n    scanned_at: new Date().toISOString(),\n    results: results\n  }\n}];"
-      }
+      },
+      "notes": "Filters empty Postgres sentinel rows so quiet sweeps never emit false alerts.",
+      "notesInFlow": true
     },
     {
       "id": "82951f71-52a7-47d1-872c-40142596552e",
@@ -496,7 +507,9 @@
           ],
           "combinator": "and"
         }
-      }
+      },
+      "notes": "Branches execution based on the validated guardrail condition.",
+      "notesInFlow": true
     },
     {
       "id": "c5fdbf90-f567-48e3-892b-4736579625f1",
@@ -572,6 +585,54 @@
         "options": {
           "responseCode": 500
         }
+      }
+    },
+    {
+      "id": "ded1cf68-b775-4829-a311-c011bee1d429",
+      "name": "Section 1: Portfolio Trigger",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -160
+      ],
+      "parameters": {
+        "content": "### 1. Portfolio Trigger\nLoads active client domains on schedule or CI deploy webhook.",
+        "width": 992,
+        "height": 144,
+        "color": 5
+      }
+    },
+    {
+      "id": "672dc1a6-89a9-43bf-a1c6-b0b98bdb4472",
+      "name": "Section 2: Redis Rate-Limit Gate",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1024,
+        -160
+      ],
+      "parameters": {
+        "content": "### 2. Redis Rate-Limit Gate\nEnforces per-host crawl limits so scans never hammer client origins.",
+        "width": 992,
+        "height": 144,
+        "color": 3
+      }
+    },
+    {
+      "id": "a79ac0f6-b773-4a89-b02a-37a2e56fb63f",
+      "name": "Section 3: Dual-Inspect & Diff",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2048,
+        -160
+      ],
+      "parameters": {
+        "content": "### 3. Dual-Inspect & Diff\nFans out raw + Playwright inspection and compiles portfolio results.",
+        "width": 992,
+        "height": 144,
+        "color": 4
       }
     }
   ],

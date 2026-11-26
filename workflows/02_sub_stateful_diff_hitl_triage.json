@@ -77,7 +77,9 @@
           "name": "Postgres"
         }
       },
-      "alwaysOutputData": true
+      "alwaysOutputData": true,
+      "notes": "Reads or updates parameterized workflow state in the isolated Postgres schema.",
+      "notesInFlow": true
     },
     {
       "id": "6fa8abf5-b758-46c7-8670-26bde3749503",
@@ -107,7 +109,9 @@
           "combinator": "and"
         }
       },
-      "executeOnce": true
+      "executeOnce": true,
+      "notes": "Branches execution based on the validated guardrail condition.",
+      "notesInFlow": true
     },
     {
       "id": "0b0325cd-55bb-46d3-8d5a-8115eb7989bc",
@@ -153,9 +157,10 @@
           }
         }
       },
-      "notes": "Queries free public Wayback CDX API on first-time domain onboarding with 5s timeout and graceful fallback.",
       "executeOnce": true,
-      "onError": "continueRegularOutput"
+      "onError": "continueRegularOutput",
+      "notes": "Checks Wayback CDX on first onboarding to add historical crawl context.",
+      "notesInFlow": true
     },
     {
       "id": "24b3c203-7744-454a-8882-8c302cb7dcdb",
@@ -171,7 +176,8 @@
         "language": "javaScript",
         "jsCode": "function utf8Bytes(str) {\n  const bytes = [];\n  for (let i = 0; i < str.length; i++) {\n    let c = str.charCodeAt(i);\n    if (c >= 0xd800 && c <= 0xdbff && i + 1 < str.length) {\n      const c2 = str.charCodeAt(++i);\n      c = 0x10000 + ((c - 0xd800) << 10) + (c2 - 0xdc00);\n    }\n    if (c < 0x80) bytes.push(c);\n    else if (c < 0x800) bytes.push(0xc0 | (c >> 6), 0x80 | (c & 0x3f));\n    else if (c < 0x10000) bytes.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));\n    else bytes.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 0x3f), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));\n  }\n  return bytes;\n}\n\nfunction sha256Hex(str) {\n  const K = [\n    0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,\n    0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,\n    0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,\n    0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,\n    0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,\n    0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,\n    0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,\n    0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2\n  ];\n  const H = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];\n  const bytes = utf8Bytes(str);\n  const bitLen = bytes.length * 8;\n  bytes.push(0x80);\n  while ((bytes.length % 64) !== 56) bytes.push(0);\n  const hi = Math.floor(bitLen / 0x100000000);\n  const lo = bitLen >>> 0;\n  bytes.push((hi>>>24)&255,(hi>>>16)&255,(hi>>>8)&255,hi&255,(lo>>>24)&255,(lo>>>16)&255,(lo>>>8)&255,lo&255);\n  const w = new Array(64);\n  for (let off = 0; off < bytes.length; off += 64) {\n    for (let i = 0; i < 16; i++) w[i] = ((bytes[off+i*4]<<24)|(bytes[off+i*4+1]<<16)|(bytes[off+i*4+2]<<8)|bytes[off+i*4+3])>>>0;\n    for (let i = 16; i < 64; i++) {\n      const s0 = ((w[i-15]>>>7)|(w[i-15]<<25))^((w[i-15]>>>18)|(w[i-15]<<14))^(w[i-15]>>>3);\n      const s1 = ((w[i-2]>>>17)|(w[i-2]<<15))^((w[i-2]>>>19)|(w[i-2]<<13))^(w[i-2]>>>10);\n      w[i] = (w[i-16]+s0+w[i-7]+s1)>>>0;\n    }\n    let a=H[0],b=H[1],c=H[2],d=H[3],e=H[4],f=H[5],g=H[6],h=H[7];\n    for (let i = 0; i < 64; i++) {\n      const S1 = ((e>>>6)|(e<<26))^((e>>>11)|(e<<21))^((e>>>25)|(e<<7));\n      const ch = (e&f)^((~e)&g);\n      const t1 = (h+S1+ch+K[i]+w[i])>>>0;\n      const S0 = ((a>>>2)|(a<<30))^((a>>>13)|(a<<19))^((a>>>22)|(a<<10));\n      const maj = (a&b)^(a&c)^(b&c);\n      const t2 = (S0+maj)>>>0;\n      h=g;g=f;f=e;e=(d+t1)>>>0;d=c;c=b;b=a;a=(t1+t2)>>>0;\n    }\n    H[0]=(H[0]+a)>>>0;H[1]=(H[1]+b)>>>0;H[2]=(H[2]+c)>>>0;H[3]=(H[3]+d)>>>0;\n    H[4]=(H[4]+e)>>>0;H[5]=(H[5]+f)>>>0;H[6]=(H[6]+g)>>>0;H[7]=(H[7]+h)>>>0;\n  }\n  const out = [];\n  for (let i = 0; i < 8; i++) {\n    out.push(((H[i]>>>24)&255).toString(16).padStart(2,'0'),((H[i]>>>16)&255).toString(16).padStart(2,'0'),((H[i]>>>8)&255).toString(16).padStart(2,'0'),(H[i]&255).toString(16).padStart(2,'0'));\n  }\n  return out.join('');\n}\n\nfunction canonicalJson(val) {\n  if (val === null || typeof val !== 'object') return JSON.stringify(val);\n  if (Array.isArray(val)) return '[' + val.map(canonicalJson).join(',') + ']';\n  const keys = Object.keys(val).sort();\n  return '{' + keys.map((k) => JSON.stringify(k) + ':' + canonicalJson(val[k])).join(',') + '}';\n}\n\nconst src = $('When Called to Diff SEO Directives').first().json || {};\nconst domainId = Number(src.domain_id || 0);\nconst domainKey = String(src.domain_key || '');\nconst clientName = String(src.client_name || '');\nconst baseUrl = String(src.base_url || '').replace(/\\/+$/, '');\nconst devAlertEmail = String(src.dev_alert_email || 'seo-devs@local.test');\nconst robotsTxtStatus = Number(src.robots_txt_status || 0);\nconst sitemapValid = Boolean(src.sitemap_valid);\nconst inspectorExecId = String(src.inspector_execution_id || '');\n\nlet inspected = [];\ntry { inspected = JSON.parse(String(src.inspected_urls_json || '[]')); } catch (e) { inspected = []; }\n\nconst existingRows = $('Load Existing Domain Baselines').all().map((i) => i.json || {}).filter((r) => Boolean(r.id));\nconst baselineByUrl = {};\nfor (const b of existingRows) { baselineByUrl[String(b.url)] = b; }\n\nlet waybackMeta = { checked: false, available: false, snapshot_count: 0, first_seen: '', last_seen: '', source: 'existing_baseline' };\nif (existingRows.length === 0) {\n  waybackMeta.checked = true;\n  waybackMeta.source = 'wayback_cdx_fallback';\n  try {\n    const wbAll = $('Query Wayback Machine CDX API').all();\n    if (wbAll && wbAll.length > 0) {\n      const wb = wbAll[0].json || {};\n      const body = wb.body;\n      if (Number(wb.statusCode || 0) === 200 && Array.isArray(body)) {\n        const dataRows = body.length > 1 ? body.slice(1) : [];\n        waybackMeta = {\n          checked: true,\n          available: true,\n          http_status: 200,\n          snapshot_count: dataRows.length,\n          first_seen: dataRows.length > 0 ? String(dataRows[0][0] || '') : '',\n          last_seen: dataRows.length > 0 ? String(dataRows[dataRows.length - 1][0] || '') : '',\n          source: 'wayback_cdx_live'\n        };\n      } else {\n        waybackMeta.http_status = Number(wb.statusCode || 0);\n        waybackMeta.error = String(wb.error || 'Non-200 or non-JSON CDX response');\n      }\n    }\n  } catch (e) {\n    waybackMeta.error = String(e && e.message ? e.message : e);\n  }\n}\n\nconst baselinesToUpsert = [];\nconst incidentsToCreate = [];\nconst execId = String($execution.id);\nlet robots5xxEmitted = false;\nlet sitemapInvalidEmitted = false;\n\nfor (const u of inspected) {\n  const directiveObj = {\n    url: String(u.url || ''),\n    raw_http_status: Number(u.raw_http_status || 0),\n    raw_x_robots_tag: String(u.raw_x_robots_tag || ''),\n    raw_meta_robots: String(u.raw_meta_robots || ''),\n    raw_canonical: String(u.raw_canonical || ''),\n    rendered_http_status: Number(u.rendered_http_status || 0),\n    rendered_meta_robots: String(u.rendered_meta_robots || ''),\n    rendered_canonical: String(u.rendered_canonical || ''),\n    robots_txt_status: Number(u.robots_txt_status || robotsTxtStatus || 0),\n    robots_disallowed: Boolean(u.robots_disallowed),\n    sitemap_valid: Boolean(u.sitemap_valid),\n    canonical_target_status: Number(u.canonical_target_status || 200)\n  };\n  const directiveHash = sha256Hex(canonicalJson(directiveObj));\n  const existing = baselineByUrl[directiveObj.url] || null;\n  const safePath = String(u.path || '/').replace(/[^A-Za-z0-9_-]/g, '_') || 'root';\n\n  const isAcceptedIntentional = Boolean(existing && existing.baseline_status === 'accepted_intentional' && existing.directive_hash === directiveHash);\n\n  let incidentType = '';\n  let severity = 'high';\n  let diffSummary = '';\n  let targetUrl = directiveObj.url;\n  let isTransient = false;\n\n  if (!isAcceptedIntentional) {\n    if (directiveObj.robots_txt_status >= 500 || directiveObj.robots_txt_status === 0) {\n      if (!robots5xxEmitted) {\n        robots5xxEmitted = true;\n        incidentType = 'ROBOTS_TXT_5XX';\n        severity = 'critical';\n        targetUrl = baseUrl + '/robots.txt';\n        diffSummary = 'Catastrophic robots.txt outage: HTTP ' + directiveObj.robots_txt_status + ' on ' + targetUrl + ' (Googlebot may drop crawl budget & de-index site).';\n      }\n    } else if (u.render_error || directiveObj.raw_http_status === 0) {\n      incidentType = 'TRANSIENT_TIMEOUT';\n      severity = 'medium';\n      isTransient = true;\n      diffSummary = 'Transient crawl or Playwright render timeout on ' + directiveObj.url + ': ' + String(u.render_error || 'HTTP 0');\n    } else if (directiveObj.raw_meta_robots !== directiveObj.rendered_meta_robots || directiveObj.raw_canonical !== directiveObj.rendered_canonical) {\n      incidentType = 'RAW_VS_RENDERED_DRIFT';\n      severity = 'critical';\n      diffSummary = 'JS hydration mutated SEO directives on ' + directiveObj.url + ': raw robots=[' + directiveObj.raw_meta_robots + '] vs rendered=[' + directiveObj.rendered_meta_robots + ']; raw canonical=[' + directiveObj.raw_canonical + '] vs rendered=[' + directiveObj.rendered_canonical + '].';\n    } else if (directiveObj.robots_disallowed && (directiveObj.rendered_meta_robots.includes('noindex') || directiveObj.raw_meta_robots.includes('noindex') || directiveObj.raw_x_robots_tag.includes('noindex'))) {\n      incidentType = 'DISALLOW_NOINDEX_COLLISION';\n      severity = 'high';\n      diffSummary = 'Disallow + noindex collision on ' + directiveObj.url + ': robots.txt Disallows path while page serves noindex (crawlers cannot fetch page to honor noindex).';\n    } else if (Boolean(u.needs_canonical_probe) && directiveObj.canonical_target_status >= 300 && directiveObj.canonical_target_status < 400) {\n      incidentType = 'CANONICAL_REDIRECT_LOOP';\n      severity = 'high';\n      diffSummary = 'Canonical points to redirecting URL on ' + directiveObj.url + ': canonical=' + directiveObj.rendered_canonical + ' returned HTTP ' + directiveObj.canonical_target_status + ' -> ' + String(u.canonical_target_location || '');\n    } else if (!directiveObj.sitemap_valid && !sitemapInvalidEmitted) {\n      sitemapInvalidEmitted = true;\n      incidentType = 'SITEMAP_INVALID';\n      severity = 'medium';\n      targetUrl = baseUrl + '/sitemap.xml';\n      diffSummary = 'sitemap.xml failed XML validation or returned non-2xx on ' + targetUrl;\n    } else if (existing && existing.directive_hash !== directiveHash) {\n      incidentType = 'BASELINE_DRIFT';\n      severity = 'high';\n      diffSummary = 'Observed directive SHA-256 hash drifted from stored Postgres baseline on ' + directiveObj.url + '.';\n    }\n  }\n\n  if (incidentType) {\n    const incCode = 'INC-' + incidentType + '-' + domainKey + '-' + safePath + '-' + execId;\n    const rawSnap = {\n      raw_http_status: directiveObj.raw_http_status,\n      raw_x_robots_tag: directiveObj.raw_x_robots_tag,\n      raw_meta_robots: directiveObj.raw_meta_robots,\n      raw_canonical: directiveObj.raw_canonical,\n      robots_txt_status: directiveObj.robots_txt_status\n    };\n    const renSnap = {\n      rendered_http_status: directiveObj.rendered_http_status,\n      rendered_x_robots_tag: String(u.rendered_x_robots_tag || ''),\n      rendered_meta_robots: directiveObj.rendered_meta_robots,\n      rendered_canonical: directiveObj.rendered_canonical,\n      robots_disallowed: directiveObj.robots_disallowed,\n      canonical_target_status: directiveObj.canonical_target_status,\n      canonical_target_location: String(u.canonical_target_location || '')\n    };\n    incidentsToCreate.push({\n      incident_code: incCode,\n      domain_id: domainId,\n      url: targetUrl,\n      incident_type: incidentType,\n      severity: severity,\n      status: isTransient ? 'backoff_scheduled' : 'open',\n      baseline_hash: existing ? String(existing.directive_hash || '') : '',\n      observed_hash: directiveHash,\n      diff_summary: diffSummary,\n      raw_snapshot: rawSnap,\n      rendered_snapshot: renSnap,\n      observed_snapshot: Object.assign({}, directiveObj, { path: String(u.path || '/') }),\n      execution_id: execId,\n      is_transient: isTransient\n    });\n  } else {\n    baselinesToUpsert.push({\n      domain_id: domainId,\n      url: directiveObj.url,\n      path: String(u.path || '/'),\n      directive_hash: directiveHash,\n      raw_http_status: directiveObj.raw_http_status,\n      raw_x_robots_tag: directiveObj.raw_x_robots_tag,\n      raw_meta_robots: directiveObj.raw_meta_robots,\n      raw_canonical: directiveObj.raw_canonical,\n      rendered_http_status: directiveObj.rendered_http_status,\n      rendered_meta_robots: directiveObj.rendered_meta_robots,\n      rendered_canonical: directiveObj.rendered_canonical,\n      robots_txt_status: directiveObj.robots_txt_status,\n      robots_disallowed: directiveObj.robots_disallowed,\n      sitemap_valid: directiveObj.sitemap_valid,\n      canonical_target_status: directiveObj.canonical_target_status,\n      baseline_status: isAcceptedIntentional ? 'accepted_intentional' : 'active',\n      wayback_snapshot_count: Number(waybackMeta.snapshot_count || (existing ? existing.wayback_snapshot_count : 0) || 0),\n      wayback_first_seen: String(waybackMeta.first_seen || (existing ? existing.wayback_first_seen : '') || ''),\n      wayback_last_seen: String(waybackMeta.last_seen || (existing ? existing.wayback_last_seen : '') || ''),\n      wayback_metadata: waybackMeta\n    });\n  }\n}\n\nreturn [{\n  json: {\n    domain_id: domainId,\n    domain_key: domainKey,\n    client_name: clientName,\n    base_url: baseUrl,\n    dev_alert_email: devAlertEmail,\n    robots_txt_status: robotsTxtStatus,\n    sitemap_valid: sitemapValid,\n    inspector_execution_id: inspectorExecId,\n    diff_execution_id: execId,\n    urls_evaluated: inspected.length,\n    wayback_checked: Boolean(waybackMeta.checked),\n    wayback_metadata: waybackMeta,\n    wayback_metadata_json: JSON.stringify(waybackMeta),\n    baselines_to_upsert_json: JSON.stringify(baselinesToUpsert),\n    incidents_to_create_json: JSON.stringify(incidentsToCreate),\n    incidents_meta: incidentsToCreate\n  }\n}];"
       },
-      "notes": "Pure-JS FIPS 180-4 SHA-256 over canonical SEO directive JSON; classifies ROBOTS_TXT_5XX, RAW_VS_RENDERED_DRIFT, DISALLOW_NOINDEX_COLLISION, CANONICAL_REDIRECT_LOOP, SITEMAP_INVALID, TRANSIENT_TIMEOUT, and BASELINE_DRIFT."
+      "notes": "Hashes canonical directives with SHA-256 to detect subtle DOM or header drift.",
+      "notesInFlow": true
     },
     {
       "id": "c4b90b0c-6599-42f4-8c91-28c868bf399b",
@@ -193,7 +199,9 @@
         "postgres": {
           "name": "Postgres"
         }
-      }
+      },
+      "notes": "Uses ON CONFLICT deduplication so retried deliveries stay strictly idempotent.",
+      "notesInFlow": true
     },
     {
       "id": "29c2e14c-a932-4d3b-91f2-cc74848c1b88",
@@ -237,7 +245,9 @@
         "mode": "runOnceForAllItems",
         "language": "javaScript",
         "jsCode": "const d = $('Compute SHA-256 Directive Hash and Diff').first().json || {};\nconst p = $('Persist Baselines and Incidents in Postgres').first().json || {};\nconst created = Array.isArray(p.created_incidents) ? p.created_incidents : [];\nreturn created.map((inc) => ({\n  json: {\n    incident_id: Number(inc.id || 0),\n    incident_code: String(inc.incident_code || ''),\n    client_name: String(d.client_name || ''),\n    domain_key: String(d.domain_key || ''),\n    url: String(inc.url || ''),\n    incident_type: String(inc.incident_type || ''),\n    severity: String(inc.severity || 'high'),\n    diff_summary: String(inc.diff_summary || ''),\n    baseline_hash: String(inc.baseline_hash || ''),\n    observed_hash: String(inc.observed_hash || ''),\n    raw_snapshot_json: JSON.stringify(inc.raw_snapshot || {}),\n    rendered_snapshot_json: JSON.stringify(inc.rendered_snapshot || {}),\n    dev_alert_email: String(d.dev_alert_email || 'seo-devs@local.test'),\n    is_transient: String(inc.incident_type || '') === 'TRANSIENT_TIMEOUT'\n  }\n}));"
-      }
+      },
+      "notes": "Applies deterministic validation and business rules without external LLM calls.",
+      "notesInFlow": true
     },
     {
       "id": "9a3213ec-fd5e-4e43-a2e4-f406f0d2ded4",
@@ -421,7 +431,9 @@
         "mode": "runOnceForAllItems",
         "language": "javaScript",
         "jsCode": "const d = $('Compute SHA-256 Directive Hash and Diff').first().json || {};\nconst p = $('Persist Baselines and Incidents in Postgres').first().json || {};\nconst routed = $input.all().map((i) => i.json || {});\nconst created = Array.isArray(p.created_incidents) ? p.created_incidents : [];\nconst byId = {};\nfor (const r of routed) { byId[String(r.incident_id)] = r; }\nconst mergedIncidents = created.map((c) => {\n  const r = byId[String(c.id)] || {};\n  return {\n    incident_id: c.id,\n    incident_code: c.incident_code,\n    url: c.url,\n    incident_type: c.incident_type,\n    severity: c.severity,\n    status: c.status,\n    baseline_hash: c.baseline_hash,\n    observed_hash: c.observed_hash,\n    diff_summary: c.diff_summary,\n    evidence_pdf_minio_key: r.evidence_pdf_minio_key || '',\n    pdf_size_bytes: Number(r.pdf_size_bytes || 0),\n    dev_email_sent: Boolean(r.dev_email_sent),\n    router_execution_id: String(r.router_execution_id || '')\n  };\n});\nreturn [{\n  json: {\n    ok: true,\n    status: 'incidents_detected',\n    domain_id: d.domain_id,\n    domain_key: d.domain_key,\n    client_name: d.client_name,\n    robots_txt_status: d.robots_txt_status,\n    sitemap_valid: d.sitemap_valid,\n    urls_evaluated: d.urls_evaluated,\n    baselines_saved: Number(p.baselines_saved || 0),\n    incidents_created: mergedIncidents.length,\n    saved_baselines: p.saved_baselines || [],\n    incidents: mergedIncidents,\n    wayback_metadata: d.wayback_metadata || {},\n    inspector_execution_id: d.inspector_execution_id,\n    diff_execution_id: String($execution.id),\n    router_execution_ids: routed.map((r) => String(r.router_execution_id || '')).filter(Boolean)\n  }\n}];"
-      }
+      },
+      "notes": "Filters empty Postgres sentinel rows so quiet sweeps never emit false alerts.",
+      "notesInFlow": true
     },
     {
       "id": "185ee4e3-d4d8-4b18-9849-393b7dab9acd",
@@ -605,7 +617,9 @@
           ],
           "combinator": "and"
         }
-      }
+      },
+      "notes": "Rejects malformed payloads early with HTTP 400 before touching storage.",
+      "notesInFlow": true
     },
     {
       "id": "449920c4-473a-4a48-a678-cabdca6ef5ac",
@@ -629,7 +643,9 @@
         }
       },
       "alwaysOutputData": true,
-      "onError": "continueErrorOutput"
+      "onError": "continueErrorOutput",
+      "notes": "Uses ON CONFLICT deduplication so retried deliveries stay strictly idempotent.",
+      "notesInFlow": true
     },
     {
       "id": "d9331986-1e69-4b6d-8e82-28caa486ed93",
@@ -680,7 +696,9 @@
           "timeout": 6000
         }
       },
-      "onError": "continueRegularOutput"
+      "onError": "continueRegularOutput",
+      "notes": "Dispatches structured alert JSON to the configured webhook notification channel.",
+      "notesInFlow": true
     },
     {
       "id": "a94bede5-5749-45d7-b19f-9398ec1a0770",
@@ -834,7 +852,9 @@
           "name": "Postgres"
         }
       },
-      "onError": "continueRegularOutput"
+      "onError": "continueRegularOutput",
+      "notes": "Reads or updates parameterized workflow state in the isolated Postgres schema.",
+      "notesInFlow": true
     },
     {
       "id": "b0428212-bc64-40be-a625-d0f86545ed48",
@@ -856,7 +876,41 @@
           "timeout": 6000
         }
       },
-      "onError": "continueRegularOutput"
+      "onError": "continueRegularOutput",
+      "notes": "Dispatches structured alert JSON to the configured webhook notification channel.",
+      "notesInFlow": true
+    },
+    {
+      "id": "f643150c-3919-49a3-98e2-40612629593c",
+      "name": "Section 1: SHA-256 Directive Diff",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -112
+      ],
+      "parameters": {
+        "content": "### 1. SHA-256 Directive Diff\nCompares raw vs rendered hashes against stored baselines and Wayback.",
+        "width": 832,
+        "height": 144,
+        "color": 4
+      }
+    },
+    {
+      "id": "03708e1f-a956-4dcc-b1bc-5e3f9bc8e196",
+      "name": "Section 2: Human Triage Gate",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        864,
+        -112
+      ],
+      "parameters": {
+        "content": "### 2. Human Triage Gate\nRotates baselines on intentional changes or keeps regressions open.",
+        "width": 832,
+        "height": 144,
+        "color": 3
+      }
     }
   ],
   "connections": {

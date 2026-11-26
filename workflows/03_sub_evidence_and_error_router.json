@@ -89,7 +89,9 @@
         "mode": "runOnceForAllItems",
         "language": "javaScript",
         "jsCode": "const src = $('When Called to Route SEO Incident').first().json || {};\nconst incidentType = String(src.incident_type || 'SEO_REGRESSION').trim().toUpperCase();\nconst severity = String(src.severity || 'high').trim().toLowerCase();\nconst diffSummary = String(src.diff_summary || '');\nconst isTransient = Boolean(src.is_transient) || incidentType === 'TRANSIENT_TIMEOUT' || /ETIMEDOUT|ECONNRESET|socket hang up|timed out/i.test(diffSummary);\nconst safeDomain = String(src.domain_key || 'unknown-domain').replace(/[^A-Za-z0-9_-]/g, '_');\nlet rawObj = {};\nlet renderedObj = {};\ntry { rawObj = JSON.parse(String(src.raw_snapshot_json || '{}')); } catch (e) { rawObj = {}; }\ntry { renderedObj = JSON.parse(String(src.rendered_snapshot_json || '{}')); } catch (e) { renderedObj = {}; }\nreturn [{\n  json: {\n    incident_id: Number(src.incident_id || 0),\n    incident_code: String(src.incident_code || ('INC-' + incidentType + '-' + String($execution.id))),\n    client_name: String(src.client_name || 'Unknown Client'),\n    domain_key: safeDomain,\n    url: String(src.url || ''),\n    incident_type: incidentType,\n    severity: severity,\n    diff_summary: diffSummary,\n    baseline_hash: String(src.baseline_hash || ''),\n    observed_hash: String(src.observed_hash || ''),\n    raw_snapshot: rawObj,\n    rendered_snapshot: renderedObj,\n    dev_alert_email: String(src.dev_alert_email || 'seo-devs@local.test').trim() || 'seo-devs@local.test',\n    is_transient: isTransient,\n    redis_backoff_key: 'p09:backoff:' + safeDomain,\n    triage_webhook: ((typeof $env !== 'undefined' ? ($env.N8N_BASE_URL || $env.WEBHOOK_URL || 'http://n8n:5678') : 'http://n8n:5678').replace(/\\/+$/, '') + '/webhook/p09/triage'),\n    triage_form_url: ((typeof $env !== 'undefined' ? ($env.N8N_BASE_URL || $env.WEBHOOK_URL || 'http://n8n:5678') : 'http://n8n:5678').replace(/\\/+$/, '') + '/form/p09/triage-form'),\n    router_execution_id: String($execution.id)\n  }\n}];"
-      }
+      },
+      "notes": "Separates flaky timeouts from persistent outages before paging developers.",
+      "notesInFlow": true
     },
     {
       "id": "775ed73f-89ef-4a50-ad41-74a61462496f",
@@ -140,7 +142,9 @@
           "name": "Redis"
         }
       },
-      "onError": "continueRegularOutput"
+      "onError": "continueRegularOutput",
+      "notes": "Tracks API error attempts in Redis to drive exponential retry backoff.",
+      "notesInFlow": true
     },
     {
       "id": "974d2e94-788e-4c29-95ad-a361d4921876",
@@ -163,7 +167,9 @@
           "name": "Postgres"
         }
       },
-      "onError": "continueRegularOutput"
+      "onError": "continueRegularOutput",
+      "notes": "Reads or updates parameterized workflow state in the isolated Postgres schema.",
+      "notesInFlow": true
     },
     {
       "id": "248718f8-8abb-4731-ba5b-db05b117a71d",
@@ -266,7 +272,9 @@
         "mode": "runOnceForAllItems",
         "language": "javaScript",
         "jsCode": "const d = $('Classify Persistent Incident vs Transient Timeout').first().json;\nconst generatedAt = new Date().toISOString();\nconst esc = (s) => String(s === null || s === undefined ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst raw = d.raw_snapshot || {};\nconst ren = d.rendered_snapshot || {};\nconst html = '<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>' +\n  'body{font-family:Arial,Helvetica,sans-serif;color:#0f172a;margin:32px;line-height:1.45;}' +\n  'h1{color:#991b1b;border-bottom:3px solid #dc2626;padding-bottom:8px;margin-bottom:8px;font-size:22px;}' +\n  '.badge{display:inline-block;padding:4px 10px;border-radius:4px;background:#dc2626;color:#fff;font-weight:bold;font-size:12px;}' +\n  '.meta{background:#fef2f2;border:1px solid #fecaca;padding:12px 14px;border-radius:6px;margin:14px 0;}' +\n  'table{width:100%;border-collapse:collapse;margin-top:14px;font-size:13px;}' +\n  'th,td{border:1px solid #cbd5e1;padding:8px 10px;text-align:left;vertical-align:top;word-break:break-word;}' +\n  'th{background:#f1f5f9;font-weight:bold;}' +\n  'code{background:#f8fafc;padding:2px 4px;border-radius:3px;font-family:monospace;font-size:12px;}' +\n  '.footer{margin-top:24px;font-size:11px;color:#64748b;border-top:1px solid #e2e8f0;padding-top:10px;}' +\n  '</style></head><body>' +\n  '<h1>TECHNICAL SEO REGRESSION EVIDENCE REPORT</h1>' +\n  '<span class=\"badge\">' + esc(d.severity.toUpperCase()) + ' — ' + esc(d.incident_type) + '</span>' +\n  '<div class=\"meta\">' +\n  '<strong>Incident Code:</strong> ' + esc(d.incident_code) + '<br/>' +\n  '<strong>Client Portfolio:</strong> ' + esc(d.client_name) + ' (' + esc(d.domain_key) + ')<br/>' +\n  '<strong>Affected URL:</strong> <code>' + esc(d.url) + '</code><br/>' +\n  '<strong>Detected At (UTC):</strong> ' + esc(generatedAt) + '<br/>' +\n  '<strong>Summary:</strong> ' + esc(d.diff_summary) +\n  '</div>' +\n  '<h3>Directive Hash Comparison (SHA-256)</h3>' +\n  '<table>' +\n  '<tr><th style=\"width:30%\">Baseline Hash</th><td><code>' + esc(d.baseline_hash || '(initial onboarding / none)') + '</code></td></tr>' +\n  '<tr><th>Observed Hash</th><td><code>' + esc(d.observed_hash || 'n/a') + '</code></td></tr>' +\n  '</table>' +\n  '<h3>Raw HTTP vs. Playwright JS-Rendered DOM Diff</h3>' +\n  '<table>' +\n  '<tr><th style=\"width:28%\">SEO Directive</th><th style=\"width:36%\">Raw HTTP (No Redirect)</th><th style=\"width:36%\">Playwright Rendered DOM</th></tr>' +\n  '<tr><td>HTTP Status</td><td>' + esc(raw.raw_http_status) + '</td><td>' + esc(ren.rendered_http_status) + '</td></tr>' +\n  '<tr><td>Meta Robots</td><td><code>' + esc(raw.raw_meta_robots) + '</code></td><td><code>' + esc(ren.rendered_meta_robots) + '</code></td></tr>' +\n  '<tr><td>X-Robots-Tag Header</td><td><code>' + esc(raw.raw_x_robots_tag) + '</code></td><td><code>' + esc(ren.rendered_x_robots_tag) + '</code></td></tr>' +\n  '<tr><td>Canonical URL</td><td><code>' + esc(raw.raw_canonical) + '</code></td><td><code>' + esc(ren.rendered_canonical) + '</code></td></tr>' +\n  '<tr><td>robots.txt Status / Disallowed</td><td>HTTP ' + esc(raw.robots_txt_status) + '</td><td>Disallowed=' + esc(ren.robots_disallowed) + '</td></tr>' +\n  '<tr><td>Canonical Target Check</td><td colspan=\"2\">HTTP ' + esc(ren.canonical_target_status) + ' (Location: ' + esc(ren.canonical_target_location) + ')</td></tr>' +\n  '</table>' +\n  '<h3>HITL Engineering Triage Actions</h3>' +\n  '<p>Approve as intentional deploy (updates Postgres baseline) or trigger rollback alert via:<br/>' +\n  'Webhook: <code>POST ' + esc(d.triage_webhook) + '</code><br/>' +\n  'n8n Form: <code>' + esc(d.triage_form_url) + '</code></p>' +\n  '<div class=\"footer\">Generated deterministically by n8n Project 09 Technical SEO Sentinel ($0/mo Gotenberg Chromium + Playwright + Postgres).</div>' +\n  '</body></html>';\nconst htmlBin = await this.helpers.prepareBinaryData(Buffer.from(html, 'utf8'), 'index.html', 'text/html');\nhtmlBin.fileName = 'index.html';\nhtmlBin.fileExtension = 'html';\nhtmlBin.mimeType = 'text/html';\nreturn [{ json: { incident_id: d.incident_id, incident_code: d.incident_code, generated_at: generatedAt }, binary: { index_html: htmlBin } }];"
-      }
+      },
+      "notes": "Builds escaped HTML so Gotenberg renders a clean, printable audit PDF.",
+      "notesInFlow": true
     },
     {
       "id": "7572b168-3d89-48da-af74-b3764c1fe381",
@@ -318,7 +326,9 @@
         "mode": "runOnceForAllItems",
         "language": "javaScript",
         "jsCode": "const d = $('Classify Persistent Incident vs Transient Timeout').first().json;\nconst pdfBuf = await this.helpers.getBinaryDataBuffer(0, 'pdf_data');\nconst safeCode = String(d.incident_code || 'SEO_INCIDENT').replace(/[^A-Za-z0-9_-]/g, '_');\nconst fileName = 'seo_evidence_' + safeCode + '.pdf';\nconst minioFolder = 'incidents/' + d.domain_key;\nconst pdfBin = await this.helpers.prepareBinaryData(pdfBuf, fileName, 'application/pdf');\npdfBin.fileName = fileName;\npdfBin.fileExtension = 'pdf';\npdfBin.mimeType = 'application/pdf';\nreturn [{\n  json: {\n    incident_id: d.incident_id,\n    incident_code: d.incident_code,\n    client_name: d.client_name,\n    domain_key: d.domain_key,\n    url: d.url,\n    incident_type: d.incident_type,\n    severity: d.severity,\n    diff_summary: d.diff_summary,\n    dev_alert_email: d.dev_alert_email,\n    evidence_filename: fileName,\n    minio_folder: minioFolder,\n    evidence_pdf_minio_key: minioFolder + '/' + fileName,\n    pdf_size_bytes: pdfBuf.length\n  },\n  binary: { pdf_data: pdfBin }\n}];"
-      }
+      },
+      "notes": "Builds escaped HTML so Gotenberg renders a clean, printable audit PDF.",
+      "notesInFlow": true
     },
     {
       "id": "22a9970f-dac6-4022-9c9e-fe1d524df05f",
@@ -416,7 +426,9 @@
           "name": "Postgres"
         }
       },
-      "onError": "continueRegularOutput"
+      "onError": "continueRegularOutput",
+      "notes": "Reads or updates parameterized workflow state in the isolated Postgres schema.",
+      "notesInFlow": true
     },
     {
       "id": "03f8afd2-1d95-4243-b822-5783275f8953",
@@ -521,7 +533,9 @@
         0,
         416
       ],
-      "parameters": {}
+      "parameters": {},
+      "notes": "Catches unhandled workflow crashes so failures are logged and alerted without silent drops.",
+      "notesInFlow": true
     },
     {
       "id": "d2003c0c-e802-446f-9dd1-8d961691d19c",
@@ -536,7 +550,9 @@
         "mode": "runOnceForAllItems",
         "language": "javaScript",
         "jsCode": "const evt = $('Capture Unhandled SEO Workflow Error').first().json || {};\nconst execObj = evt.execution || {};\nconst wfObj = evt.workflow || {};\nconst msg = String((execObj.error && execObj.error.message) || 'Unhandled SEO sentinel error');\nconst isTransient = /ETIMEDOUT|ECONNRESET|ECONNREFUSED|timeout|502|503|504/i.test(msg);\nconst wfId = String(wfObj.id || 'unknown_wf').replace(/[^A-Za-z0-9_-]/g, '_');\nconst failedExecId = String(execObj.id || '0');\nreturn [{\n  json: {\n    incident_code: 'INC-ERR-' + failedExecId + '-' + String($execution.id),\n    incident_type: isTransient ? 'TRANSIENT_TIMEOUT' : 'WORKFLOW_ERROR',\n    severity: isTransient ? 'medium' : 'critical',\n    status: isTransient ? 'backoff_scheduled' : 'open',\n    is_transient: isTransient,\n    failed_workflow_id: wfId,\n    failed_workflow_name: String(wfObj.name || 'unknown'),\n    failed_execution_id: failedExecId,\n    failed_node: String(execObj.lastNodeExecuted || 'unknown'),\n    error_message: msg,\n    redis_backoff_key: 'p09:err_backoff:' + wfId,\n    router_execution_id: String($execution.id)\n  }\n}];"
-      }
+      },
+      "notes": "Applies deterministic validation and business rules without external LLM calls.",
+      "notesInFlow": true
     },
     {
       "id": "24d6778a-eecf-40c8-b0ad-af43be5ec4b5",
@@ -558,7 +574,9 @@
           "name": "Redis"
         }
       },
-      "onError": "continueRegularOutput"
+      "onError": "continueRegularOutput",
+      "notes": "Tracks API error attempts in Redis to drive exponential retry backoff.",
+      "notesInFlow": true
     },
     {
       "id": "bfb28f32-10da-4055-acfa-1dcbf4263292",
@@ -581,7 +599,9 @@
           "name": "Postgres"
         }
       },
-      "onError": "continueRegularOutput"
+      "onError": "continueRegularOutput",
+      "notes": "Uses ON CONFLICT deduplication so retried deliveries stay strictly idempotent.",
+      "notesInFlow": true
     },
     {
       "id": "8e2fe6ea-f87d-4494-9675-977de630773b",
@@ -604,6 +624,54 @@
         }
       },
       "onError": "continueRegularOutput"
+    },
+    {
+      "id": "2bde4d8f-719b-43b8-9cc5-96985b52fac8",
+      "name": "Section 1: Transient Backoff Filter",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -112
+      ],
+      "parameters": {
+        "content": "### 1. Transient Backoff Filter\nSeparates flaky crawl timeouts via Redis before paging developers.",
+        "width": 912,
+        "height": 144,
+        "color": 3
+      }
+    },
+    {
+      "id": "d427f440-707a-4a6c-9bb9-d08980c397c3",
+      "name": "Section 2: Evidence PDF & Alerts",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        944,
+        -112
+      ],
+      "parameters": {
+        "content": "### 2. Evidence PDF & Alerts\nRenders Gotenberg diff PDF, archives to MinIO, and emails dev owners.",
+        "width": 912,
+        "height": 144,
+        "color": 4
+      }
+    },
+    {
+      "id": "76b7d59e-fd3f-4d55-ba24-5ab3ed1e62a0",
+      "name": "Section 3: Error Trigger",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1888,
+        -112
+      ],
+      "parameters": {
+        "content": "### 3. Error Trigger\nLogs unexpected crawl or storage failures without losing state.",
+        "width": 912,
+        "height": 144,
+        "color": 7
+      }
     }
   ],
   "connections": {

@@ -73,7 +73,9 @@
           }
         }
       },
-      "onError": "continueRegularOutput"
+      "onError": "continueRegularOutput",
+      "notes": "Calls the external endpoint with explicit timeouts and error handling.",
+      "notesInFlow": true
     },
     {
       "id": "495364ab-12be-4d86-bf8d-333cf22213c0",
@@ -120,7 +122,8 @@
         "language": "javaScript",
         "jsCode": "const inp = $('When Called to Inspect Domain').first().json || {};\nconst baseUrl = String(inp.base_url || '').replace(/\\/+$/, '');\nconst robotsResp = $('Fetch Robots Txt').first().json || {};\nconst sitemapResp = $('Fetch Sitemap Xml').first().json || {};\n\nconst robotsStatus = Number(robotsResp.statusCode || 0);\nconst robotsBody = typeof robotsResp.body === 'string' ? robotsResp.body : (typeof robotsResp.data === 'string' ? robotsResp.data : '');\nconst sitemapStatus = Number(sitemapResp.statusCode || 0);\nconst sitemapBody = typeof sitemapResp.body === 'string' ? sitemapResp.body : (typeof sitemapResp.data === 'string' ? sitemapResp.data : '');\n\nconst disallowRules = [];\nconst allowRules = [];\nif (robotsStatus >= 200 && robotsStatus < 300 && robotsBody) {\n  let appliesToBot = false;\n  const lines = robotsBody.split(/\\r?\\n/);\n  for (const rawLine of lines) {\n    const line = rawLine.replace(/#.*$/, '').trim();\n    if (!line) continue;\n    const idx = line.indexOf(':');\n    if (idx === -1) continue;\n    const key = line.slice(0, idx).trim().toLowerCase();\n    const val = line.slice(idx + 1).trim();\n    if (key === 'user-agent') {\n      const ua = val.toLowerCase();\n      appliesToBot = (ua === '*' || ua.includes('googlebot'));\n    } else if (appliesToBot && key === 'disallow' && val) {\n      disallowRules.push(val);\n    } else if (appliesToBot && key === 'allow' && val) {\n      allowRules.push(val);\n    }\n  }\n}\n\nconst sitemapLocs = [];\nconst locRe = /<loc>([^<]+)<\\/loc>/gi;\nlet m;\nwhile ((m = locRe.exec(sitemapBody)) !== null) {\n  sitemapLocs.push(m[1].trim());\n}\nconst sitemapValid = (sitemapStatus >= 200 && sitemapStatus < 300) && (/<urlset/i.test(sitemapBody) || /<sitemapindex/i.test(sitemapBody)) && sitemapLocs.length > 0;\n\nlet paths = ['/'];\ntry {\n  const parsed = JSON.parse(String(inp.monitored_paths_json || '[\"/\"]'));\n  if (Array.isArray(parsed) && parsed.length > 0) {\n    paths = parsed.map((p) => {\n      const s = String(p || '/').trim();\n      return s.startsWith('/') ? s : ('/' + s);\n    });\n  }\n} catch (e) {\n  paths = ['/'];\n}\n\nfunction isPathDisallowed(pathStr) {\n  let matchedDisallowLen = -1;\n  let matchedAllowLen = -1;\n  for (const r of disallowRules) {\n    if (r === '/' || pathStr === r || pathStr.startsWith(r)) {\n      if (r.length > matchedDisallowLen) matchedDisallowLen = r.length;\n    }\n  }\n  for (const a of allowRules) {\n    if (a === '/' || pathStr === a || pathStr.startsWith(a)) {\n      if (a.length > matchedAllowLen) matchedAllowLen = a.length;\n    }\n  }\n  return matchedDisallowLen > -1 && matchedDisallowLen > matchedAllowLen;\n}\n\nreturn paths.map((p) => {\n  const fullUrl = baseUrl + p;\n  return {\n    json: {\n      domain_id: Number(inp.domain_id || 0),\n      domain_key: String(inp.domain_key || ''),\n      client_name: String(inp.client_name || ''),\n      base_url: baseUrl,\n      dev_alert_email: String(inp.dev_alert_email || 'seo-devs@local.test'),\n      path: p,\n      url: fullUrl,\n      robots_txt_status: robotsStatus,\n      robots_disallow_rules: disallowRules,\n      robots_disallowed: isPathDisallowed(p),\n      sitemap_status: sitemapStatus,\n      sitemap_valid: sitemapValid,\n      sitemap_url_count: sitemapLocs.length,\n      sitemap_contains_url: sitemapLocs.includes(fullUrl)\n    }\n  };\n});"
       },
-      "notes": "Parses robots.txt Disallow/Allow rules for User-agent * / googlebot, validates sitemap.xml <urlset>/<loc> entries, and emits one item per monitored URL."
+      "notes": "Applies deterministic validation and business rules without external LLM calls.",
+      "notesInFlow": true
     },
     {
       "id": "58684671-31c9-4593-aa15-a402f5c6c34a",
@@ -196,7 +199,8 @@
         "language": "javaScript",
         "jsCode": "const urlItems = $('Parse Robots Sitemap and Expand URLs').all().map((i) => i.json || {});\nconst rawItems = $('Fetch Raw HTTP No Redirect').all().map((i) => i.json || {});\nconst pwItems = $('Render Page via Playwright').all().map((i) => i.json || {});\n\nfunction normRobots(val) {\n  if (Array.isArray(val)) {\n    val = val.join(',');\n  }\n  const tokens = String(val || '').toLowerCase().split(/[,;\\s]+/).map((t) => t.trim()).filter(Boolean);\n  const unique = Array.from(new Set(tokens)).sort();\n  return unique.join(', ');\n}\n\nfunction parseRawMetaRobots(html) {\n  const found = [];\n  const tagRe = /<meta\\b[^>]*>/gi;\n  let m;\n  while ((m = tagRe.exec(html)) !== null) {\n    const tag = m[0];\n    const nameMatch = tag.match(/\\bname\\s*=\\s*[\"']([^\"']+)[\"']/i);\n    if (!nameMatch || nameMatch[1].trim().toLowerCase() !== 'robots') continue;\n    const contentMatch = tag.match(/\\bcontent\\s*=\\s*[\"']([^\"']*)[\"']/i);\n    if (contentMatch) found.push(contentMatch[1]);\n  }\n  return normRobots(found);\n}\n\nfunction parseRawCanonical(html) {\n  const tagRe = /<link\\b[^>]*>/gi;\n  let m;\n  while ((m = tagRe.exec(html)) !== null) {\n    const tag = m[0];\n    const relMatch = tag.match(/\\brel\\s*=\\s*[\"']([^\"']+)[\"']/i);\n    if (!relMatch) continue;\n    const rels = relMatch[1].toLowerCase().split(/\\s+/);\n    if (!rels.includes('canonical')) continue;\n    const hrefMatch = tag.match(/\\bhref\\s*=\\s*[\"']([^\"']+)[\"']/i);\n    if (hrefMatch) return hrefMatch[1].trim();\n  }\n  return '';\n}\n\nconst out = [];\nfor (let idx = 0; idx < urlItems.length; idx++) {\n  const meta = urlItems[idx] || {};\n  const raw = rawItems[idx] || {};\n  const pwResp = pwItems[idx] || {};\n  const pw = (pwResp.body && typeof pwResp.body === 'object') ? pwResp.body : pwResp;\n\n  const rawHeaders = raw.headers || {};\n  const rawHtml = typeof raw.body === 'string' ? raw.body : (typeof raw.data === 'string' ? raw.data : '');\n  const rawStatus = Number(raw.statusCode || 0);\n  const rawRedirectLocation = String(rawHeaders.location || '');\n  const rawXRobotsTag = normRobots(rawHeaders['x-robots-tag'] || '');\n  const rawMetaRobots = parseRawMetaRobots(rawHtml);\n  const rawCanonical = parseRawCanonical(rawHtml);\n\n  const pwHttpStatus = Number(pwResp.statusCode || (pw.status ? 200 : 0));\n  const renderError = (pwHttpStatus >= 500 || pw.error || raw.error) ? String(pw.detail || pw.error || raw.error || 'Playwright render error') : '';\n  const renderedStatus = Number(pw.status || 0);\n  const renderedFinalUrl = String(pw.finalUrl || meta.url || '');\n  const renderedMetaRobots = normRobots(pw.metaRobots || []);\n  const renderedCanonical = String(pw.canonical || '').trim();\n  const renderedXRobotsTag = normRobots(pw.xRobotsTag || '');\n\n  const needsCanonicalProbe = Boolean(renderedCanonical && renderedCanonical !== meta.url && renderedCanonical.startsWith(meta.base_url));\n  const canonicalProbeUrl = needsCanonicalProbe ? renderedCanonical : (meta.base_url + '/health');\n\n  out.push({\n    json: {\n      domain_id: meta.domain_id,\n      domain_key: meta.domain_key,\n      client_name: meta.client_name,\n      base_url: meta.base_url,\n      dev_alert_email: meta.dev_alert_email,\n      path: meta.path,\n      url: meta.url,\n      robots_txt_status: meta.robots_txt_status,\n      robots_disallow_rules: meta.robots_disallow_rules,\n      robots_disallowed: meta.robots_disallowed,\n      sitemap_status: meta.sitemap_status,\n      sitemap_valid: meta.sitemap_valid,\n      sitemap_contains_url: meta.sitemap_contains_url,\n      raw_http_status: rawStatus,\n      raw_redirect_location: rawRedirectLocation,\n      raw_x_robots_tag: rawXRobotsTag,\n      raw_meta_robots: rawMetaRobots,\n      raw_canonical: rawCanonical,\n      rendered_http_status: renderedStatus,\n      rendered_final_url: renderedFinalUrl,\n      rendered_x_robots_tag: renderedXRobotsTag,\n      rendered_meta_robots: renderedMetaRobots,\n      rendered_canonical: renderedCanonical,\n      rendered_title: String(pw.title || ''),\n      render_ms: Number(pw.renderMs || 0),\n      render_error: renderError,\n      needs_canonical_probe: needsCanonicalProbe,\n      canonical_probe_url: canonicalProbeUrl\n    }\n  });\n}\nreturn out;"
       },
-      "notes": "Pairs raw HTTP HTML/header directives with Playwright post-JS-hydration DOM directives by index and determines whether canonical target requires a redirect probe."
+      "notes": "Applies deterministic validation and business rules without external LLM calls.",
+      "notesInFlow": true
     },
     {
       "id": "de62be7a-ee7b-4160-9ed1-c34aa8aa97f3",
@@ -242,6 +246,40 @@
         "mode": "runOnceForAllItems",
         "language": "javaScript",
         "jsCode": "const extracted = $('Extract Raw vs Rendered SEO Directives').all().map((i) => i.json || {});\nconst probes = $('Probe Canonical Target No Redirect').all().map((i) => i.json || {});\nconst inp = $('When Called to Inspect Domain').first().json || {};\nconst first = extracted[0] || {};\n\nconst inspectedUrls = extracted.map((row, idx) => {\n  const p = probes[idx] || {};\n  const probeStatus = row.needs_canonical_probe ? Number(p.statusCode || 0) : Number(row.rendered_http_status || row.raw_http_status || 200);\n  const probeLoc = row.needs_canonical_probe ? String((p.headers && p.headers.location) || '') : '';\n  return {\n    path: row.path,\n    url: row.url,\n    robots_txt_status: row.robots_txt_status,\n    robots_disallowed: row.robots_disallowed,\n    sitemap_valid: row.sitemap_valid,\n    sitemap_contains_url: row.sitemap_contains_url,\n    raw_http_status: row.raw_http_status,\n    raw_redirect_location: row.raw_redirect_location,\n    raw_x_robots_tag: row.raw_x_robots_tag,\n    raw_meta_robots: row.raw_meta_robots,\n    raw_canonical: row.raw_canonical,\n    rendered_http_status: row.rendered_http_status,\n    rendered_final_url: row.rendered_final_url,\n    rendered_x_robots_tag: row.rendered_x_robots_tag,\n    rendered_meta_robots: row.rendered_meta_robots,\n    rendered_canonical: row.rendered_canonical,\n    rendered_title: row.rendered_title,\n    render_ms: row.render_ms,\n    render_error: row.render_error,\n    needs_canonical_probe: row.needs_canonical_probe,\n    canonical_target_status: probeStatus,\n    canonical_target_location: probeLoc\n  };\n});\n\nreturn [{\n  json: {\n    ok: true,\n    domain_id: Number(inp.domain_id || first.domain_id || 0),\n    domain_key: String(inp.domain_key || first.domain_key || ''),\n    client_name: String(inp.client_name || first.client_name || ''),\n    base_url: String(inp.base_url || first.base_url || '').replace(/\\/+$/, ''),\n    dev_alert_email: String(inp.dev_alert_email || first.dev_alert_email || 'seo-devs@local.test'),\n    robots_txt_status: Number(first.robots_txt_status || 0),\n    robots_disallow_rules: first.robots_disallow_rules || [],\n    sitemap_status: Number(first.sitemap_status || 0),\n    sitemap_valid: Boolean(first.sitemap_valid),\n    urls_inspected: inspectedUrls.length,\n    inspected_urls_json: JSON.stringify(inspectedUrls),\n    inspected_urls: inspectedUrls,\n    inspector_execution_id: String($execution.id)\n  }\n}];"
+      },
+      "notes": "Applies deterministic validation and business rules without external LLM calls.",
+      "notesInFlow": true
+    },
+    {
+      "id": "f8901998-0514-4a8c-8365-a79744da4fbf",
+      "name": "Section 1: Raw HTTP & Robots Check",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -208
+      ],
+      "parameters": {
+        "content": "### 1. Raw HTTP & Robots Check\nFetches un-redirected headers, raw HTML, robots.txt, and sitemap.xml.",
+        "width": 864,
+        "height": 144,
+        "color": 5
+      }
+    },
+    {
+      "id": "af129985-5648-4376-8e11-be44eeaa96f5",
+      "name": "Section 2: Playwright JS Hydration",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        896,
+        -208
+      ],
+      "parameters": {
+        "content": "### 2. Playwright JS Hydration\nRenders pages in headless Chromium to catch client-side DOM mutations.",
+        "width": 864,
+        "height": 144,
+        "color": 4
       }
     }
   ],
