@@ -21,19 +21,15 @@ This monitor runs dual inspections across your client portfolio: it fetches raw 
 
 ## How It Works
 
-```mermaid
-flowchart TD
-    A["6-Hour Schedule or CI Webhook /webhook/p09/scan"] --> B["Load Active Domains and Enforce Redis Crawl Rate Limit"]
-    B --> C["Dual Inspect: Raw HTTP Headers/HTML + Playwright JS-Rendered DOM"]
-    C --> D["Validate robots.txt, sitemap.xml, and Canonical Target Status"]
-    D --> E["Hash Directives (SHA-256) and Diff Against Postgres Baselines"]
-    E -->|"No Change"| F["Log Clean Scan"]
-    E -->|"Drift, 5xx Outage, Collision, or Redirect Loop"| G["Open Incident and Render Gotenberg PDF Evidence"]
-    G --> H["Archive PDF in MinIO and Alert Devs via Email + Webhook"]
-    H --> I{"SEO Triage"}
-    I -->|"Intentional Change"| J["Rotate Accepted Baseline Hash"]
-    I -->|"Rollback Required"| K["Keep Incident Open Until Fix Verifies Clean"]
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/architecture-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/architecture-light.svg">
+    <img alt="Architecture Diagram" src="docs/architecture-light.svg" width="100%">
+  </picture>
+</p>
+
+*Source: [docs/architecture.mmd](docs/architecture.mmd)*
 
 - **Raw vs. JS-rendered diffing:** Catches regressions that curl-only uptime checks miss, such as client-side JavaScript mutating `<meta name="robots">` to `noindex` or pointing canonicals at staging URLs after hydration.
 - **High-impact SEO rule checks:** Detects `robots.txt` 5xx outages, `Disallow + noindex` crawl collisions, malformed XML sitemaps, and canonical links pointing to 301-redirecting URLs.

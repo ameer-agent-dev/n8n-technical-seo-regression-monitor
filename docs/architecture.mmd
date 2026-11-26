@@ -1,0 +1,11 @@
+flowchart TD
+    A["6-Hour Schedule or CI Webhook /webhook/p09/scan"] --> B["Load Active Domains and Enforce Redis Crawl Rate Limit"]
+    B --> C["Dual Inspect: Raw HTTP Headers/HTML and Playwright DOM"]
+    C --> D["Validate robots.txt, sitemap.xml, and Canonical Target Status"]
+    D --> E["Hash Directives SHA-256 and Diff Against Postgres Baselines"]
+    E -->|No Change| F["Log Clean Scan"]
+    E -->|Drift, 5xx Outage, Collision, or Redirect Loop| G["Open Incident and Render Gotenberg PDF Evidence"]
+    G --> H["Archive PDF in MinIO and Alert Devs via Email and Webhook"]
+    H --> I{"SEO Triage"}
+    I -->|Intentional Change| J["Rotate Accepted Baseline Hash"]
+    I -->|Rollback Required| K["Keep Incident Open Until Fix Verifies Clean"]
