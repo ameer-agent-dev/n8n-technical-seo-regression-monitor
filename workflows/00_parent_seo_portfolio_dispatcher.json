@@ -1,0 +1,875 @@
+Postgres 16 is outside the supported range and receives compatibility support only. Upgrade to Postgres 17 or newer.
+Acquiring database migration lock...
+[
+  {
+    "updatedAt": "2026-11-26T16:27:20.787Z",
+    "createdAt": "2026-11-26T16:26:48.854Z",
+    "id": "jmTmimIkR00LLBVq",
+    "name": "Dispatch Multi-Client Technical SEO Sentinel Scans",
+    "description": "Scheduled and POST /webhook/p09/scan portfolio dispatcher. Queries active proj09_seo.client_domains, enforces per-host Redis crawl rate limits, invokes Sub-WF 1 (raw + Playwright) and Sub-WF 2 (SHA-256 diff + HITL), and returns JSON.",
+    "active": true,
+    "isArchived": false,
+    "nodes": [
+      {
+        "id": "38a15caf-058c-420d-8153-afb8730f6bbd",
+        "name": "Scheduled Portfolio SEO Scan",
+        "type": "n8n-nodes-base.scheduleTrigger",
+        "typeVersion": 1.3,
+        "position": [
+          0,
+          288
+        ],
+        "parameters": {
+          "rule": {
+            "interval": [
+              {
+                "field": "hours",
+                "hoursInterval": 6
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "28575f6b-7a60-4eb6-a8fc-216b4f7f7da2",
+        "name": "Normalize Scheduled Scan Context",
+        "type": "n8n-nodes-base.set",
+        "typeVersion": 3.4,
+        "position": [
+          224,
+          288
+        ],
+        "parameters": {
+          "mode": "manual",
+          "includeOtherFields": false,
+          "assignments": {
+            "assignments": [
+              {
+                "id": "tsrc",
+                "name": "trigger_source",
+                "value": "schedule",
+                "type": "string"
+              },
+              {
+                "id": "dkey",
+                "name": "domain_key",
+                "value": "",
+                "type": "string"
+              },
+              {
+                "id": "byp",
+                "name": "force_bypass_rate_limit",
+                "value": "={{ false }}",
+                "type": "boolean"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "81f2aba6-fed2-42d2-802b-94a22cbb42be",
+        "name": "Combine Scan Context",
+        "type": "n8n-nodes-base.noOp",
+        "typeVersion": 1,
+        "position": [
+          448,
+          384
+        ],
+        "parameters": {}
+      },
+      {
+        "id": "f7bbe79b-75e4-40f3-b859-a6242a84f1a8",
+        "name": "Receive Portfolio SEO Scan Webhook",
+        "type": "n8n-nodes-base.webhook",
+        "typeVersion": 2.2,
+        "position": [
+          0,
+          480
+        ],
+        "parameters": {
+          "httpMethod": "POST",
+          "path": "p09/scan",
+          "authentication": "none",
+          "responseMode": "responseNode"
+        },
+        "webhookId": "3abfa8d6-e36b-4f66-a79b-110d7cf3bf12"
+      },
+      {
+        "id": "568f3597-38de-48b9-a36e-5b84d020fb47",
+        "name": "Normalize Webhook Scan Context",
+        "type": "n8n-nodes-base.set",
+        "typeVersion": 3.4,
+        "position": [
+          224,
+          480
+        ],
+        "parameters": {
+          "mode": "manual",
+          "includeOtherFields": false,
+          "assignments": {
+            "assignments": [
+              {
+                "id": "tsrc",
+                "name": "trigger_source",
+                "value": "webhook",
+                "type": "string"
+              },
+              {
+                "id": "dkey",
+                "name": "domain_key",
+                "value": "={{ String(($json.body && $json.body.domain_key) || $json.domain_key || '').trim() }}",
+                "type": "string"
+              },
+              {
+                "id": "byp",
+                "name": "force_bypass_rate_limit",
+                "value": "={{ Boolean(($json.body && $json.body.force_bypass_rate_limit) || false) }}",
+                "type": "boolean"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "65638c0a-787c-44c7-9ff8-17dfc4eb241b",
+        "name": "Fetch Active Client Domains",
+        "type": "n8n-nodes-base.postgres",
+        "typeVersion": 2.8,
+        "position": [
+          672,
+          384
+        ],
+        "parameters": {
+          "operation": "executeQuery",
+          "query": "SELECT id AS domain_id, domain_key, client_name, base_url, host_header, monitored_paths, dev_alert_email, crawl_delay_seconds, max_requests_per_window FROM proj09_seo.client_domains WHERE active = TRUE AND ($1 = '' OR domain_key = $1) ORDER BY id",
+          "options": {
+            "queryReplacement": "={{ [String($('Combine Scan Context').item.json.domain_key || '')] }}"
+          }
+        },
+        "credentials": {
+          "postgres": {
+            "id": "cred_shared_postgres_01",
+            "name": "Shared Local Postgres"
+          }
+        },
+        "alwaysOutputData": true,
+        "onError": "continueErrorOutput"
+      },
+      {
+        "id": "440e999d-78e8-49b3-88ca-313be8f391bd",
+        "name": "Are Active Domains Found",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          896,
+          320
+        ],
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict"
+            },
+            "conditions": [
+              {
+                "leftValue": "={{ Boolean($json.domain_id) }}",
+                "operator": {
+                  "type": "boolean",
+                  "operation": "true"
+                }
+              }
+            ],
+            "combinator": "and"
+          }
+        }
+      },
+      {
+        "id": "39d6506e-27de-4531-9d7c-b8fbf5366dcc",
+        "name": "Enforce Per-Host Redis Crawl Rate Limit",
+        "type": "n8n-nodes-base.redis",
+        "typeVersion": 1,
+        "position": [
+          1168,
+          336
+        ],
+        "parameters": {
+          "operation": "incr",
+          "key": "={{ 'p09:ratelimit:' + String($json.domain_key || 'default') }}",
+          "expire": true,
+          "ttl": 60
+        },
+        "credentials": {
+          "redis": {
+            "id": "cred_shared_redis_01",
+            "name": "Shared Local Redis"
+          }
+        },
+        "notes": "Increments per-host crawl counter p09:ratelimit:<domain_key> with 60s sliding TTL to prevent hammering client origin servers.",
+        "onError": "continueRegularOutput"
+      },
+      {
+        "id": "fa457486-92d8-4e77-90f6-2c54c10857c1",
+        "name": "Evaluate Per-Host Rate Limit Gate",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          1392,
+          336
+        ],
+        "parameters": {
+          "mode": "runOnceForAllItems",
+          "language": "javaScript",
+          "jsCode": "const ctx = $('Combine Scan Context').first().json || {};\nconst domains = $('Fetch Active Client Domains').all().map((i) => i.json || {}).filter((d) => Boolean(d.domain_id));\nconst rlItems = $('Enforce Per-Host Redis Crawl Rate Limit').all().map((i) => i.json || {});\n\nreturn domains.map((d, idx) => {\n  const rlKey = 'p09:ratelimit:' + String(d.domain_key || 'default');\n  const rlObj = rlItems[idx] || {};\n  let rlCount = 1;\n  if (rlObj[rlKey] !== undefined) {\n    rlCount = Number(rlObj[rlKey]);\n  } else {\n    const vals = Object.values(rlObj);\n    if (vals.length > 0 && Number.isFinite(Number(vals[0]))) rlCount = Number(vals[0]);\n  }\n  const maxReq = Number(d.max_requests_per_window || 30);\n  const allowed = Boolean(ctx.force_bypass_rate_limit) || rlCount <= maxReq;\n  const paths = Array.isArray(d.monitored_paths) ? d.monitored_paths : ['/'];\n  return {\n    json: {\n      domain_id: Number(d.domain_id),\n      domain_key: String(d.domain_key),\n      client_name: String(d.client_name),\n      base_url: String(d.base_url).replace(/\\/+$/, ''),\n      dev_alert_email: String(d.dev_alert_email || 'seo-devs@local.test'),\n      monitored_paths_json: JSON.stringify(paths),\n      redis_rate_limit_key: rlKey,\n      redis_rate_limit_count: rlCount,\n      max_requests_per_window: maxReq,\n      rate_limit_allowed: allowed,\n      trigger_source: String(ctx.trigger_source || 'webhook')\n    }\n  };\n});"
+        }
+      },
+      {
+        "id": "bf31de44-6cff-48ec-b17c-fee8d4af7979",
+        "name": "Is Within Host Crawl Rate Limit",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          1648,
+          224
+        ],
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict"
+            },
+            "conditions": [
+              {
+                "leftValue": "={{ $json.rate_limit_allowed === true }}",
+                "operator": {
+                  "type": "boolean",
+                  "operation": "true"
+                }
+              }
+            ],
+            "combinator": "and"
+          }
+        }
+      },
+      {
+        "id": "6d5ba542-fd93-4c96-a0a2-3771f2521b4c",
+        "name": "Invoke Sub-WF 1 Crawl and Render Inspector",
+        "type": "n8n-nodes-base.executeWorkflow",
+        "typeVersion": 1.4,
+        "position": [
+          1872,
+          128
+        ],
+        "parameters": {
+          "source": "database",
+          "workflowId": {
+            "__rl": true,
+            "mode": "id",
+            "value": "r6bRJHfw0SaDueUL"
+          },
+          "mode": "each",
+          "options": {
+            "waitForSubWorkflow": true
+          },
+          "workflowInputs": {
+            "mappingMode": "defineBelow",
+            "value": {
+              "domain_id": "={{ Number($json.domain_id || 0) }}",
+              "domain_key": "={{ String($json.domain_key || '') }}",
+              "client_name": "={{ String($json.client_name || '') }}",
+              "base_url": "={{ String($json.base_url || '') }}",
+              "dev_alert_email": "={{ String($json.dev_alert_email || 'seo-devs@local.test') }}",
+              "monitored_paths_json": "={{ String($json.monitored_paths_json || '[\"/\"]') }}"
+            },
+            "schema": [
+              {
+                "id": "domain_id",
+                "displayName": "domain_id",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "number"
+              },
+              {
+                "id": "domain_key",
+                "displayName": "domain_key",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "client_name",
+                "displayName": "client_name",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "base_url",
+                "displayName": "base_url",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "dev_alert_email",
+                "displayName": "dev_alert_email",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "monitored_paths_json",
+                "displayName": "monitored_paths_json",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "onError": "continueErrorOutput"
+      },
+      {
+        "id": "4951cffd-b1b2-4a2f-95c8-59889258e6c4",
+        "name": "Invoke Sub-WF 2 Diff and HITL Triage",
+        "type": "n8n-nodes-base.executeWorkflow",
+        "typeVersion": 1.4,
+        "position": [
+          2096,
+          48
+        ],
+        "parameters": {
+          "source": "database",
+          "workflowId": {
+            "__rl": true,
+            "mode": "id",
+            "value": "itBiQ2Gq8ti78T25"
+          },
+          "mode": "each",
+          "options": {
+            "waitForSubWorkflow": true
+          },
+          "workflowInputs": {
+            "mappingMode": "defineBelow",
+            "value": {
+              "domain_id": "={{ Number($json.domain_id || 0) }}",
+              "domain_key": "={{ String($json.domain_key || '') }}",
+              "client_name": "={{ String($json.client_name || '') }}",
+              "base_url": "={{ String($json.base_url || '') }}",
+              "dev_alert_email": "={{ String($json.dev_alert_email || 'seo-devs@local.test') }}",
+              "robots_txt_status": "={{ Number($json.robots_txt_status || 0) }}",
+              "sitemap_valid": "={{ Boolean($json.sitemap_valid) }}",
+              "inspected_urls_json": "={{ String($json.inspected_urls_json || '[]') }}",
+              "inspector_execution_id": "={{ String($json.inspector_execution_id || '') }}"
+            },
+            "schema": [
+              {
+                "id": "domain_id",
+                "displayName": "domain_id",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "number"
+              },
+              {
+                "id": "domain_key",
+                "displayName": "domain_key",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "client_name",
+                "displayName": "client_name",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "base_url",
+                "displayName": "base_url",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "dev_alert_email",
+                "displayName": "dev_alert_email",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "robots_txt_status",
+                "displayName": "robots_txt_status",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "number"
+              },
+              {
+                "id": "sitemap_valid",
+                "displayName": "sitemap_valid",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "boolean"
+              },
+              {
+                "id": "inspected_urls_json",
+                "displayName": "inspected_urls_json",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "inspector_execution_id",
+                "displayName": "inspector_execution_id",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "onError": "continueErrorOutput"
+      },
+      {
+        "id": "6d423f46-fbb7-4e4e-8148-8c7488ef64ed",
+        "name": "Compile Portfolio SEO Scan Report",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          2368,
+          128
+        ],
+        "parameters": {
+          "mode": "runOnceForAllItems",
+          "language": "javaScript",
+          "jsCode": "const ctx = $('Combine Scan Context').first().json || {};\nconst rlRows = $('Evaluate Per-Host Rate Limit Gate').all().map((i) => i.json || {});\nconst diffRows = $input.all().map((i) => i.json || {});\nconst rlByDomain = {};\nfor (const r of rlRows) { rlByDomain[String(r.domain_key)] = r; }\n\nlet totalBaselines = 0;\nlet totalIncidents = 0;\nconst results = diffRows.map((d) => {\n  const rl = rlByDomain[String(d.domain_key)] || {};\n  totalBaselines += Number(d.baselines_saved || 0);\n  totalIncidents += Number(d.incidents_created || 0);\n  return {\n    domain_id: d.domain_id,\n    domain_key: d.domain_key,\n    client_name: d.client_name,\n    status: d.status,\n    robots_txt_status: d.robots_txt_status,\n    sitemap_valid: d.sitemap_valid,\n    urls_evaluated: d.urls_evaluated,\n    baselines_saved: Number(d.baselines_saved || 0),\n    incidents_created: Number(d.incidents_created || 0),\n    saved_baselines: d.saved_baselines || [],\n    incidents: d.incidents || [],\n    wayback_metadata: d.wayback_metadata || {},\n    redis_rate_limit_key: rl.redis_rate_limit_key || '',\n    redis_rate_limit_count: Number(rl.redis_rate_limit_count || 0),\n    inspector_execution_id: String(d.inspector_execution_id || ''),\n    diff_execution_id: String(d.diff_execution_id || ''),\n    router_execution_ids: Array.isArray(d.router_execution_ids) ? d.router_execution_ids : []\n  };\n});\n\nreturn [{\n  json: {\n    ok: true,\n    trigger_source: String(ctx.trigger_source || 'webhook'),\n    status: totalIncidents > 0 ? 'incidents_detected' : 'clean',\n    domains_scanned: results.length,\n    total_baselines_saved: totalBaselines,\n    total_incidents_created: totalIncidents,\n    parent_execution_id: String($execution.id),\n    scanned_at: new Date().toISOString(),\n    results: results\n  }\n}];"
+        }
+      },
+      {
+        "id": "82951f71-52a7-47d1-872c-40142596552e",
+        "name": "Is Webhook Scan Request",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          2592,
+          128
+        ],
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict"
+            },
+            "conditions": [
+              {
+                "leftValue": "={{ $('Compile Portfolio SEO Scan Report').item.json.trigger_source }}",
+                "operator": {
+                  "type": "string",
+                  "operation": "equals"
+                },
+                "rightValue": "webhook"
+              }
+            ],
+            "combinator": "and"
+          }
+        }
+      },
+      {
+        "id": "c5fdbf90-f567-48e3-892b-4736579625f1",
+        "name": "Respond 200 Portfolio Scan Report",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.5,
+        "position": [
+          2816,
+          128
+        ],
+        "parameters": {
+          "respondWith": "json",
+          "responseBody": "={{ JSON.stringify($('Compile Portfolio SEO Scan Report').item.json) }}",
+          "options": {
+            "responseCode": 200
+          }
+        }
+      },
+      {
+        "id": "62f741bf-14fd-4a18-9942-ac48da4de92d",
+        "name": "Respond 429 Crawl Rate Limited",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.5,
+        "position": [
+          1872,
+          320
+        ],
+        "parameters": {
+          "respondWith": "json",
+          "responseBody": "={{ JSON.stringify({ ok: false, error: 'rate_limit_exceeded', message: 'Per-host Redis crawl rate limit exceeded; retry after 60s window', domain_key: $json.domain_key, redis_rate_limit_key: $json.redis_rate_limit_key, redis_rate_limit_count: $json.redis_rate_limit_count, max_requests_per_window: $json.max_requests_per_window, parent_execution_id: String($execution.id) }) }}",
+          "options": {
+            "responseCode": 429,
+            "responseHeaders": {
+              "entries": [
+                {
+                  "name": "Retry-After",
+                  "value": "60"
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "id": "daf6c9fb-458c-4a5d-af69-541a1e4100ec",
+        "name": "Respond 404 No Active Domains",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.5,
+        "position": [
+          1280,
+          416
+        ],
+        "parameters": {
+          "respondWith": "json",
+          "responseBody": "={{ JSON.stringify({ ok: false, error: 'not_found', message: 'No active client domains matched in proj09_seo.client_domains', domain_key: $('Combine Scan Context').first().json.domain_key || '', parent_execution_id: String($execution.id) }) }}",
+          "options": {
+            "responseCode": 404
+          }
+        }
+      },
+      {
+        "id": "67baa821-94ce-4b75-828b-7d29dead5697",
+        "name": "Respond 500 Scan Execution Error",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.5,
+        "position": [
+          2480,
+          432
+        ],
+        "parameters": {
+          "respondWith": "json",
+          "responseBody": "={{ JSON.stringify({ ok: false, error: 'scan_execution_error', message: String($json.error || $json.message || 'SEO portfolio scan failed'), parent_execution_id: String($execution.id) }) }}",
+          "options": {
+            "responseCode": 500
+          }
+        }
+      }
+    ],
+    "connections": {
+      "Scheduled Portfolio SEO Scan": {
+        "main": [
+          [
+            {
+              "node": "Normalize Scheduled Scan Context",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Normalize Scheduled Scan Context": {
+        "main": [
+          [
+            {
+              "node": "Combine Scan Context",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Combine Scan Context": {
+        "main": [
+          [
+            {
+              "node": "Fetch Active Client Domains",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Receive Portfolio SEO Scan Webhook": {
+        "main": [
+          [
+            {
+              "node": "Normalize Webhook Scan Context",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Normalize Webhook Scan Context": {
+        "main": [
+          [
+            {
+              "node": "Combine Scan Context",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Fetch Active Client Domains": {
+        "main": [
+          [
+            {
+              "node": "Are Active Domains Found",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Respond 500 Scan Execution Error",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Are Active Domains Found": {
+        "main": [
+          [
+            {
+              "node": "Enforce Per-Host Redis Crawl Rate Limit",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Respond 404 No Active Domains",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Enforce Per-Host Redis Crawl Rate Limit": {
+        "main": [
+          [
+            {
+              "node": "Evaluate Per-Host Rate Limit Gate",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Evaluate Per-Host Rate Limit Gate": {
+        "main": [
+          [
+            {
+              "node": "Is Within Host Crawl Rate Limit",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Is Within Host Crawl Rate Limit": {
+        "main": [
+          [
+            {
+              "node": "Invoke Sub-WF 1 Crawl and Render Inspector",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Respond 429 Crawl Rate Limited",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Invoke Sub-WF 1 Crawl and Render Inspector": {
+        "main": [
+          [
+            {
+              "node": "Invoke Sub-WF 2 Diff and HITL Triage",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Respond 500 Scan Execution Error",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Invoke Sub-WF 2 Diff and HITL Triage": {
+        "main": [
+          [
+            {
+              "node": "Compile Portfolio SEO Scan Report",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Respond 500 Scan Execution Error",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Compile Portfolio SEO Scan Report": {
+        "main": [
+          [
+            {
+              "node": "Is Webhook Scan Request",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Is Webhook Scan Request": {
+        "main": [
+          [
+            {
+              "node": "Respond 200 Portfolio Scan Report",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "settings": {
+      "executionOrder": "v1",
+      "availableInMCP": true,
+      "errorWorkflow": "MzNfcsn6RCBo5DvD"
+    },
+    "staticData": {
+      "node:Scheduled Portfolio SEO Scan": {
+        "recurrenceRules": [
+          null
+        ],
+        "recurrenceRuleSignatures": [
+          "hours:6"
+        ]
+      }
+    },
+    "meta": {
+      "aiBuilderAssisted": true,
+      "builderVariant": "mcp"
+    },
+    "nodeGroups": [
+      {
+        "id": "4474b5da-915c-4ec7-84c3-c469648f8907",
+        "name": "Enforce Redis Crawl Rate Limit",
+        "nodeIds": [
+          "39d6506e-27de-4531-9d7c-b8fbf5366dcc",
+          "fa457486-92d8-4e77-90f6-2c54c10857c1"
+        ],
+        "description": "Increments per-host Redis TTL crawl counter (p09:ratelimit:<domain_key>) and evaluates max requests per window."
+      },
+      {
+        "id": "edf8352f-3046-48ba-b9b7-08779b5cc2a0",
+        "name": "Compile and Respond Scan Report",
+        "nodeIds": [
+          "6d423f46-fbb7-4e4e-8148-8c7488ef64ed",
+          "82951f71-52a7-47d1-872c-40142596552e",
+          "c5fdbf90-f567-48e3-892b-4736579625f1"
+        ],
+        "description": "Aggregates per-domain SEO baselines and incidents across the portfolio and returns HTTP 200 JSON for webhook runs."
+      }
+    ],
+    "pinData": null,
+    "versionId": "ad7861a3-144e-4ff6-a777-2bbc14c4eed8",
+    "activeVersionId": "ad7861a3-144e-4ff6-a777-2bbc14c4eed8",
+    "versionCounter": 2,
+    "triggerCount": 2,
+    "sourceWorkflowId": null,
+    "tags": [
+      {
+        "updatedAt": "2026-11-26T06:45:38.169Z",
+        "createdAt": "2026-11-26T06:45:38.169Z",
+        "id": "abAJemiiMhRhEBAb",
+        "name": "orchestrator"
+      },
+      {
+        "updatedAt": "2026-11-26T08:04:46.536Z",
+        "createdAt": "2026-11-26T08:04:46.536Z",
+        "id": "syOhMIpXDzF6XjV7",
+        "name": "parent"
+      },
+      {
+        "updatedAt": "2026-11-26T16:04:13.238Z",
+        "createdAt": "2026-11-26T16:04:13.238Z",
+        "id": "xKnUAAEusrgI71NX",
+        "name": "proj09"
+      },
+      {
+        "updatedAt": "2026-11-26T16:04:13.254Z",
+        "createdAt": "2026-11-26T16:04:13.254Z",
+        "id": "a9y0Qe2dSjb6QmVa",
+        "name": "tech-seo"
+      }
+    ],
+    "shared": [
+      {
+        "updatedAt": "2026-11-26T16:26:48.854Z",
+        "createdAt": "2026-11-26T16:26:48.854Z",
+        "role": "workflow:owner",
+        "workflowId": "jmTmimIkR00LLBVq",
+        "projectId": "xijPJHRZH6z7wTq3",
+        "project": {
+          "updatedAt": "2026-11-26T02:47:41.107Z",
+          "createdAt": "2026-11-26T02:19:55.645Z",
+          "id": "xijPJHRZH6z7wTq3",
+          "name": "ameer hamza <ameerhamza.ec+10@gmail.com>",
+          "type": "personal",
+          "icon": null,
+          "description": null,
+          "customTelemetryTags": [],
+          "creatorId": "8820c1ff-f529-4ec8-8c96-81b320d0ac54"
+        }
+      }
+    ],
+    "versionMetadata": {
+      "name": "Initial version",
+      "description": "Created with 18 nodes: Scheduled Portfolio SEO Scan, Normalize Scheduled Scan Context, Combine Scan Context, Receive Portfolio SEO Scan Webhook, Normalize Webhook Scan Context and 13 more"
+    }
+  }
+]

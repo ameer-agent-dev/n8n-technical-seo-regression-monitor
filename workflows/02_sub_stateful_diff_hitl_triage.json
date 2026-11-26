@@ -1,0 +1,1206 @@
+Postgres 16 is outside the supported range and receives compatibility support only. Upgrade to Postgres 17 or newer.
+Acquiring database migration lock...
+[
+  {
+    "updatedAt": "2026-11-26T16:22:41.742Z",
+    "createdAt": "2026-11-26T16:16:58.202Z",
+    "id": "itBiQ2Gq8ti78T25",
+    "name": "Diff SEO Baselines and Route HITL Triage",
+    "description": "Computes SHA-256 directive hashes, fetches Wayback CDX onboarding metadata, diffs against proj09_seo.url_baselines, logs drift/5xx/collision incidents, invokes Sub-WF 3 PDF alerts, and exposes /webhook/p09/triage plus n8n Form.",
+    "active": true,
+    "isArchived": false,
+    "nodes": [
+      {
+        "id": "4363a7f0-af47-46db-9fe6-b37391019717",
+        "name": "When Called to Diff SEO Directives",
+        "type": "n8n-nodes-base.executeWorkflowTrigger",
+        "typeVersion": 1.3,
+        "position": [
+          0,
+          96
+        ],
+        "parameters": {
+          "inputSource": "workflowInputs",
+          "workflowInputs": {
+            "values": [
+              {
+                "name": "domain_id",
+                "type": "number"
+              },
+              {
+                "name": "domain_key",
+                "type": "string"
+              },
+              {
+                "name": "client_name",
+                "type": "string"
+              },
+              {
+                "name": "base_url",
+                "type": "string"
+              },
+              {
+                "name": "dev_alert_email",
+                "type": "string"
+              },
+              {
+                "name": "robots_txt_status",
+                "type": "number"
+              },
+              {
+                "name": "sitemap_valid",
+                "type": "boolean"
+              },
+              {
+                "name": "inspected_urls_json",
+                "type": "string"
+              },
+              {
+                "name": "inspector_execution_id",
+                "type": "string"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "4fdb922f-0a5f-405b-a2eb-2a53427fbcf8",
+        "name": "Load Existing Domain Baselines",
+        "type": "n8n-nodes-base.postgres",
+        "typeVersion": 2.8,
+        "position": [
+          272,
+          304
+        ],
+        "parameters": {
+          "operation": "executeQuery",
+          "query": "SELECT id, domain_id, url, path, directive_hash, raw_http_status, raw_x_robots_tag, raw_meta_robots, raw_canonical, rendered_http_status, rendered_meta_robots, rendered_canonical, robots_txt_status, robots_disallowed, sitemap_valid, canonical_target_status, baseline_status, wayback_snapshot_count, wayback_first_seen, wayback_last_seen FROM proj09_seo.url_baselines WHERE domain_id = $1::bigint ORDER BY url",
+          "options": {
+            "queryReplacement": "={{ [Number($('When Called to Diff SEO Directives').item.json.domain_id || 0)] }}"
+          }
+        },
+        "credentials": {
+          "postgres": {
+            "id": "cred_shared_postgres_01",
+            "name": "Shared Local Postgres"
+          }
+        },
+        "alwaysOutputData": true
+      },
+      {
+        "id": "6fa8abf5-b758-46c7-8670-26bde3749503",
+        "name": "Is First-Time Domain Onboarding",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          496,
+          304
+        ],
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict"
+            },
+            "conditions": [
+              {
+                "leftValue": "={{ $('Load Existing Domain Baselines').all().filter((i) => Boolean(i.json && i.json.id)).length === 0 }}",
+                "operator": {
+                  "type": "boolean",
+                  "operation": "true"
+                }
+              }
+            ],
+            "combinator": "and"
+          }
+        },
+        "executeOnce": true
+      },
+      {
+        "id": "0b0325cd-55bb-46d3-8d5a-8115eb7989bc",
+        "name": "Query Wayback Machine CDX API",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [
+          720,
+          224
+        ],
+        "parameters": {
+          "method": "GET",
+          "url": "={{ ($env.WAYBACK_CDX_API_URL || 'https://web.archive.org/cdx/search/cdx') }}",
+          "sendQuery": true,
+          "queryParameters": {
+            "parameters": [
+              {
+                "name": "url",
+                "value": "={{ (() => { const u = String($('When Called to Diff SEO Directives').first().json.base_url || ''); const m = u.match(/^https?:\\/\\/([^/:]+)/i); const h = m ? m[1] : 'example.com'; return (h.includes('.') && !h.includes('localhost')) ? h : 'example.com'; })() }}"
+              },
+              {
+                "name": "output",
+                "value": "json"
+              },
+              {
+                "name": "limit",
+                "value": "3"
+              },
+              {
+                "name": "fl",
+                "value": "timestamp,original,statuscode,mimetype"
+              }
+            ]
+          },
+          "options": {
+            "timeout": 5000,
+            "response": {
+              "response": {
+                "fullResponse": true,
+                "neverError": true,
+                "responseFormat": "json"
+              }
+            }
+          }
+        },
+        "notes": "Queries free public Wayback CDX API on first-time domain onboarding with 5s timeout and graceful fallback.",
+        "executeOnce": true,
+        "onError": "continueRegularOutput"
+      },
+      {
+        "id": "24b3c203-7744-454a-8882-8c302cb7dcdb",
+        "name": "Compute SHA-256 Directive Hash and Diff",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          944,
+          304
+        ],
+        "parameters": {
+          "mode": "runOnceForAllItems",
+          "language": "javaScript",
+          "jsCode": "function utf8Bytes(str) {\n  const bytes = [];\n  for (let i = 0; i < str.length; i++) {\n    let c = str.charCodeAt(i);\n    if (c >= 0xd800 && c <= 0xdbff && i + 1 < str.length) {\n      const c2 = str.charCodeAt(++i);\n      c = 0x10000 + ((c - 0xd800) << 10) + (c2 - 0xdc00);\n    }\n    if (c < 0x80) bytes.push(c);\n    else if (c < 0x800) bytes.push(0xc0 | (c >> 6), 0x80 | (c & 0x3f));\n    else if (c < 0x10000) bytes.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));\n    else bytes.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 0x3f), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));\n  }\n  return bytes;\n}\n\nfunction sha256Hex(str) {\n  const K = [\n    0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,\n    0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,\n    0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,\n    0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,\n    0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,\n    0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,\n    0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,\n    0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2\n  ];\n  const H = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];\n  const bytes = utf8Bytes(str);\n  const bitLen = bytes.length * 8;\n  bytes.push(0x80);\n  while ((bytes.length % 64) !== 56) bytes.push(0);\n  const hi = Math.floor(bitLen / 0x100000000);\n  const lo = bitLen >>> 0;\n  bytes.push((hi>>>24)&255,(hi>>>16)&255,(hi>>>8)&255,hi&255,(lo>>>24)&255,(lo>>>16)&255,(lo>>>8)&255,lo&255);\n  const w = new Array(64);\n  for (let off = 0; off < bytes.length; off += 64) {\n    for (let i = 0; i < 16; i++) w[i] = ((bytes[off+i*4]<<24)|(bytes[off+i*4+1]<<16)|(bytes[off+i*4+2]<<8)|bytes[off+i*4+3])>>>0;\n    for (let i = 16; i < 64; i++) {\n      const s0 = ((w[i-15]>>>7)|(w[i-15]<<25))^((w[i-15]>>>18)|(w[i-15]<<14))^(w[i-15]>>>3);\n      const s1 = ((w[i-2]>>>17)|(w[i-2]<<15))^((w[i-2]>>>19)|(w[i-2]<<13))^(w[i-2]>>>10);\n      w[i] = (w[i-16]+s0+w[i-7]+s1)>>>0;\n    }\n    let a=H[0],b=H[1],c=H[2],d=H[3],e=H[4],f=H[5],g=H[6],h=H[7];\n    for (let i = 0; i < 64; i++) {\n      const S1 = ((e>>>6)|(e<<26))^((e>>>11)|(e<<21))^((e>>>25)|(e<<7));\n      const ch = (e&f)^((~e)&g);\n      const t1 = (h+S1+ch+K[i]+w[i])>>>0;\n      const S0 = ((a>>>2)|(a<<30))^((a>>>13)|(a<<19))^((a>>>22)|(a<<10));\n      const maj = (a&b)^(a&c)^(b&c);\n      const t2 = (S0+maj)>>>0;\n      h=g;g=f;f=e;e=(d+t1)>>>0;d=c;c=b;b=a;a=(t1+t2)>>>0;\n    }\n    H[0]=(H[0]+a)>>>0;H[1]=(H[1]+b)>>>0;H[2]=(H[2]+c)>>>0;H[3]=(H[3]+d)>>>0;\n    H[4]=(H[4]+e)>>>0;H[5]=(H[5]+f)>>>0;H[6]=(H[6]+g)>>>0;H[7]=(H[7]+h)>>>0;\n  }\n  const out = [];\n  for (let i = 0; i < 8; i++) {\n    out.push(((H[i]>>>24)&255).toString(16).padStart(2,'0'),((H[i]>>>16)&255).toString(16).padStart(2,'0'),((H[i]>>>8)&255).toString(16).padStart(2,'0'),(H[i]&255).toString(16).padStart(2,'0'));\n  }\n  return out.join('');\n}\n\nfunction canonicalJson(val) {\n  if (val === null || typeof val !== 'object') return JSON.stringify(val);\n  if (Array.isArray(val)) return '[' + val.map(canonicalJson).join(',') + ']';\n  const keys = Object.keys(val).sort();\n  return '{' + keys.map((k) => JSON.stringify(k) + ':' + canonicalJson(val[k])).join(',') + '}';\n}\n\nconst src = $('When Called to Diff SEO Directives').first().json || {};\nconst domainId = Number(src.domain_id || 0);\nconst domainKey = String(src.domain_key || '');\nconst clientName = String(src.client_name || '');\nconst baseUrl = String(src.base_url || '').replace(/\\/+$/, '');\nconst devAlertEmail = String(src.dev_alert_email || 'seo-devs@local.test');\nconst robotsTxtStatus = Number(src.robots_txt_status || 0);\nconst sitemapValid = Boolean(src.sitemap_valid);\nconst inspectorExecId = String(src.inspector_execution_id || '');\n\nlet inspected = [];\ntry { inspected = JSON.parse(String(src.inspected_urls_json || '[]')); } catch (e) { inspected = []; }\n\nconst existingRows = $('Load Existing Domain Baselines').all().map((i) => i.json || {}).filter((r) => Boolean(r.id));\nconst baselineByUrl = {};\nfor (const b of existingRows) { baselineByUrl[String(b.url)] = b; }\n\nlet waybackMeta = { checked: false, available: false, snapshot_count: 0, first_seen: '', last_seen: '', source: 'existing_baseline' };\nif (existingRows.length === 0) {\n  waybackMeta.checked = true;\n  waybackMeta.source = 'wayback_cdx_fallback';\n  try {\n    const wbAll = $('Query Wayback Machine CDX API').all();\n    if (wbAll && wbAll.length > 0) {\n      const wb = wbAll[0].json || {};\n      const body = wb.body;\n      if (Number(wb.statusCode || 0) === 200 && Array.isArray(body)) {\n        const dataRows = body.length > 1 ? body.slice(1) : [];\n        waybackMeta = {\n          checked: true,\n          available: true,\n          http_status: 200,\n          snapshot_count: dataRows.length,\n          first_seen: dataRows.length > 0 ? String(dataRows[0][0] || '') : '',\n          last_seen: dataRows.length > 0 ? String(dataRows[dataRows.length - 1][0] || '') : '',\n          source: 'wayback_cdx_live'\n        };\n      } else {\n        waybackMeta.http_status = Number(wb.statusCode || 0);\n        waybackMeta.error = String(wb.error || 'Non-200 or non-JSON CDX response');\n      }\n    }\n  } catch (e) {\n    waybackMeta.error = String(e && e.message ? e.message : e);\n  }\n}\n\nconst baselinesToUpsert = [];\nconst incidentsToCreate = [];\nconst execId = String($execution.id);\nlet robots5xxEmitted = false;\nlet sitemapInvalidEmitted = false;\n\nfor (const u of inspected) {\n  const directiveObj = {\n    url: String(u.url || ''),\n    raw_http_status: Number(u.raw_http_status || 0),\n    raw_x_robots_tag: String(u.raw_x_robots_tag || ''),\n    raw_meta_robots: String(u.raw_meta_robots || ''),\n    raw_canonical: String(u.raw_canonical || ''),\n    rendered_http_status: Number(u.rendered_http_status || 0),\n    rendered_meta_robots: String(u.rendered_meta_robots || ''),\n    rendered_canonical: String(u.rendered_canonical || ''),\n    robots_txt_status: Number(u.robots_txt_status || robotsTxtStatus || 0),\n    robots_disallowed: Boolean(u.robots_disallowed),\n    sitemap_valid: Boolean(u.sitemap_valid),\n    canonical_target_status: Number(u.canonical_target_status || 200)\n  };\n  const directiveHash = sha256Hex(canonicalJson(directiveObj));\n  const existing = baselineByUrl[directiveObj.url] || null;\n  const safePath = String(u.path || '/').replace(/[^A-Za-z0-9_-]/g, '_') || 'root';\n\n  const isAcceptedIntentional = Boolean(existing && existing.baseline_status === 'accepted_intentional' && existing.directive_hash === directiveHash);\n\n  let incidentType = '';\n  let severity = 'high';\n  let diffSummary = '';\n  let targetUrl = directiveObj.url;\n  let isTransient = false;\n\n  if (!isAcceptedIntentional) {\n    if (directiveObj.robots_txt_status >= 500 || directiveObj.robots_txt_status === 0) {\n      if (!robots5xxEmitted) {\n        robots5xxEmitted = true;\n        incidentType = 'ROBOTS_TXT_5XX';\n        severity = 'critical';\n        targetUrl = baseUrl + '/robots.txt';\n        diffSummary = 'Catastrophic robots.txt outage: HTTP ' + directiveObj.robots_txt_status + ' on ' + targetUrl + ' (Googlebot may drop crawl budget & de-index site).';\n      }\n    } else if (u.render_error || directiveObj.raw_http_status === 0) {\n      incidentType = 'TRANSIENT_TIMEOUT';\n      severity = 'medium';\n      isTransient = true;\n      diffSummary = 'Transient crawl or Playwright render timeout on ' + directiveObj.url + ': ' + String(u.render_error || 'HTTP 0');\n    } else if (directiveObj.raw_meta_robots !== directiveObj.rendered_meta_robots || directiveObj.raw_canonical !== directiveObj.rendered_canonical) {\n      incidentType = 'RAW_VS_RENDERED_DRIFT';\n      severity = 'critical';\n      diffSummary = 'JS hydration mutated SEO directives on ' + directiveObj.url + ': raw robots=[' + directiveObj.raw_meta_robots + '] vs rendered=[' + directiveObj.rendered_meta_robots + ']; raw canonical=[' + directiveObj.raw_canonical + '] vs rendered=[' + directiveObj.rendered_canonical + '].';\n    } else if (directiveObj.robots_disallowed && (directiveObj.rendered_meta_robots.includes('noindex') || directiveObj.raw_meta_robots.includes('noindex') || directiveObj.raw_x_robots_tag.includes('noindex'))) {\n      incidentType = 'DISALLOW_NOINDEX_COLLISION';\n      severity = 'high';\n      diffSummary = 'Disallow + noindex collision on ' + directiveObj.url + ': robots.txt Disallows path while page serves noindex (crawlers cannot fetch page to honor noindex).';\n    } else if (Boolean(u.needs_canonical_probe) && directiveObj.canonical_target_status >= 300 && directiveObj.canonical_target_status < 400) {\n      incidentType = 'CANONICAL_REDIRECT_LOOP';\n      severity = 'high';\n      diffSummary = 'Canonical points to redirecting URL on ' + directiveObj.url + ': canonical=' + directiveObj.rendered_canonical + ' returned HTTP ' + directiveObj.canonical_target_status + ' -> ' + String(u.canonical_target_location || '');\n    } else if (!directiveObj.sitemap_valid && !sitemapInvalidEmitted) {\n      sitemapInvalidEmitted = true;\n      incidentType = 'SITEMAP_INVALID';\n      severity = 'medium';\n      targetUrl = baseUrl + '/sitemap.xml';\n      diffSummary = 'sitemap.xml failed XML validation or returned non-2xx on ' + targetUrl;\n    } else if (existing && existing.directive_hash !== directiveHash) {\n      incidentType = 'BASELINE_DRIFT';\n      severity = 'high';\n      diffSummary = 'Observed directive SHA-256 hash drifted from stored Postgres baseline on ' + directiveObj.url + '.';\n    }\n  }\n\n  if (incidentType) {\n    const incCode = 'INC-' + incidentType + '-' + domainKey + '-' + safePath + '-' + execId;\n    const rawSnap = {\n      raw_http_status: directiveObj.raw_http_status,\n      raw_x_robots_tag: directiveObj.raw_x_robots_tag,\n      raw_meta_robots: directiveObj.raw_meta_robots,\n      raw_canonical: directiveObj.raw_canonical,\n      robots_txt_status: directiveObj.robots_txt_status\n    };\n    const renSnap = {\n      rendered_http_status: directiveObj.rendered_http_status,\n      rendered_x_robots_tag: String(u.rendered_x_robots_tag || ''),\n      rendered_meta_robots: directiveObj.rendered_meta_robots,\n      rendered_canonical: directiveObj.rendered_canonical,\n      robots_disallowed: directiveObj.robots_disallowed,\n      canonical_target_status: directiveObj.canonical_target_status,\n      canonical_target_location: String(u.canonical_target_location || '')\n    };\n    incidentsToCreate.push({\n      incident_code: incCode,\n      domain_id: domainId,\n      url: targetUrl,\n      incident_type: incidentType,\n      severity: severity,\n      status: isTransient ? 'backoff_scheduled' : 'open',\n      baseline_hash: existing ? String(existing.directive_hash || '') : '',\n      observed_hash: directiveHash,\n      diff_summary: diffSummary,\n      raw_snapshot: rawSnap,\n      rendered_snapshot: renSnap,\n      observed_snapshot: Object.assign({}, directiveObj, { path: String(u.path || '/') }),\n      execution_id: execId,\n      is_transient: isTransient\n    });\n  } else {\n    baselinesToUpsert.push({\n      domain_id: domainId,\n      url: directiveObj.url,\n      path: String(u.path || '/'),\n      directive_hash: directiveHash,\n      raw_http_status: directiveObj.raw_http_status,\n      raw_x_robots_tag: directiveObj.raw_x_robots_tag,\n      raw_meta_robots: directiveObj.raw_meta_robots,\n      raw_canonical: directiveObj.raw_canonical,\n      rendered_http_status: directiveObj.rendered_http_status,\n      rendered_meta_robots: directiveObj.rendered_meta_robots,\n      rendered_canonical: directiveObj.rendered_canonical,\n      robots_txt_status: directiveObj.robots_txt_status,\n      robots_disallowed: directiveObj.robots_disallowed,\n      sitemap_valid: directiveObj.sitemap_valid,\n      canonical_target_status: directiveObj.canonical_target_status,\n      baseline_status: isAcceptedIntentional ? 'accepted_intentional' : 'active',\n      wayback_snapshot_count: Number(waybackMeta.snapshot_count || (existing ? existing.wayback_snapshot_count : 0) || 0),\n      wayback_first_seen: String(waybackMeta.first_seen || (existing ? existing.wayback_first_seen : '') || ''),\n      wayback_last_seen: String(waybackMeta.last_seen || (existing ? existing.wayback_last_seen : '') || ''),\n      wayback_metadata: waybackMeta\n    });\n  }\n}\n\nreturn [{\n  json: {\n    domain_id: domainId,\n    domain_key: domainKey,\n    client_name: clientName,\n    base_url: baseUrl,\n    dev_alert_email: devAlertEmail,\n    robots_txt_status: robotsTxtStatus,\n    sitemap_valid: sitemapValid,\n    inspector_execution_id: inspectorExecId,\n    diff_execution_id: execId,\n    urls_evaluated: inspected.length,\n    wayback_checked: Boolean(waybackMeta.checked),\n    wayback_metadata: waybackMeta,\n    wayback_metadata_json: JSON.stringify(waybackMeta),\n    baselines_to_upsert_json: JSON.stringify(baselinesToUpsert),\n    incidents_to_create_json: JSON.stringify(incidentsToCreate),\n    incidents_meta: incidentsToCreate\n  }\n}];"
+        },
+        "notes": "Pure-JS FIPS 180-4 SHA-256 over canonical SEO directive JSON; classifies ROBOTS_TXT_5XX, RAW_VS_RENDERED_DRIFT, DISALLOW_NOINDEX_COLLISION, CANONICAL_REDIRECT_LOOP, SITEMAP_INVALID, TRANSIENT_TIMEOUT, and BASELINE_DRIFT."
+      },
+      {
+        "id": "c4b90b0c-6599-42f4-8c91-28c868bf399b",
+        "name": "Persist Baselines and Incidents in Postgres",
+        "type": "n8n-nodes-base.postgres",
+        "typeVersion": 2.8,
+        "position": [
+          1168,
+          304
+        ],
+        "parameters": {
+          "operation": "executeQuery",
+          "query": "WITH upd_dom AS (UPDATE proj09_seo.client_domains SET wayback_last_checked_at = CASE WHEN $5::boolean THEN NOW() ELSE wayback_last_checked_at END, wayback_metadata = CASE WHEN $5::boolean THEN $4::jsonb ELSE wayback_metadata END, updated_at = NOW() WHERE id = $1::bigint RETURNING id), upserted_b AS (INSERT INTO proj09_seo.url_baselines (domain_id, url, path, directive_hash, raw_http_status, raw_x_robots_tag, raw_meta_robots, raw_canonical, rendered_http_status, rendered_meta_robots, rendered_canonical, robots_txt_status, robots_disallowed, sitemap_valid, canonical_target_status, baseline_status, wayback_snapshot_count, wayback_first_seen, wayback_last_seen, wayback_metadata, last_scanned_at, updated_at) SELECT b.domain_id, b.url, b.path, b.directive_hash, b.raw_http_status, b.raw_x_robots_tag, b.raw_meta_robots, b.raw_canonical, b.rendered_http_status, b.rendered_meta_robots, b.rendered_canonical, b.robots_txt_status, b.robots_disallowed, b.sitemap_valid, b.canonical_target_status, b.baseline_status, b.wayback_snapshot_count, b.wayback_first_seen, b.wayback_last_seen, b.wayback_metadata, NOW(), NOW() FROM jsonb_to_recordset($2::jsonb) AS b(domain_id bigint, url text, path text, directive_hash varchar(64), raw_http_status integer, raw_x_robots_tag text, raw_meta_robots text, raw_canonical text, rendered_http_status integer, rendered_meta_robots text, rendered_canonical text, robots_txt_status integer, robots_disallowed boolean, sitemap_valid boolean, canonical_target_status integer, baseline_status varchar(40), wayback_snapshot_count integer, wayback_first_seen varchar(32), wayback_last_seen varchar(32), wayback_metadata jsonb) ON CONFLICT (url) DO UPDATE SET last_scanned_at = NOW(), updated_at = NOW() RETURNING id, url, directive_hash, baseline_status), ins_inc AS (INSERT INTO proj09_seo.seo_incidents (incident_code, domain_id, url, incident_type, severity, status, baseline_hash, observed_hash, diff_summary, raw_snapshot, rendered_snapshot, observed_snapshot, execution_id) SELECT i.incident_code, i.domain_id, i.url, i.incident_type, i.severity, i.status, i.baseline_hash, i.observed_hash, i.diff_summary, i.raw_snapshot, i.rendered_snapshot, i.observed_snapshot, i.execution_id FROM jsonb_to_recordset($3::jsonb) AS i(incident_code varchar(160), domain_id bigint, url text, incident_type varchar(64), severity varchar(20), status varchar(40), baseline_hash varchar(64), observed_hash varchar(64), diff_summary text, raw_snapshot jsonb, rendered_snapshot jsonb, observed_snapshot jsonb, execution_id varchar(64)) ON CONFLICT (incident_code) DO NOTHING RETURNING id, incident_code, url, incident_type, severity, status, baseline_hash, observed_hash, diff_summary, raw_snapshot, rendered_snapshot) SELECT (SELECT COUNT(*)::int FROM upserted_b) AS baselines_saved, (SELECT COUNT(*)::int FROM ins_inc) AS incidents_created, COALESCE((SELECT json_agg(row_to_json(upserted_b)) FROM upserted_b), '[]'::json) AS saved_baselines, COALESCE((SELECT json_agg(row_to_json(ins_inc)) FROM ins_inc), '[]'::json) AS created_incidents",
+          "options": {
+            "queryReplacement": "={{ [$('Compute SHA-256 Directive Hash and Diff').item.json.domain_id, $('Compute SHA-256 Directive Hash and Diff').item.json.baselines_to_upsert_json, $('Compute SHA-256 Directive Hash and Diff').item.json.incidents_to_create_json, $('Compute SHA-256 Directive Hash and Diff').item.json.wayback_metadata_json, $('Compute SHA-256 Directive Hash and Diff').item.json.wayback_checked] }}"
+          }
+        },
+        "credentials": {
+          "postgres": {
+            "id": "cred_shared_postgres_01",
+            "name": "Shared Local Postgres"
+          }
+        }
+      },
+      {
+        "id": "29c2e14c-a932-4d3b-91f2-cc74848c1b88",
+        "name": "Were SEO Incidents Created",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          752,
+          96
+        ],
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict"
+            },
+            "conditions": [
+              {
+                "leftValue": "={{ Number($('Persist Baselines and Incidents in Postgres').item.json.incidents_created || 0) > 0 }}",
+                "operator": {
+                  "type": "boolean",
+                  "operation": "true"
+                }
+              }
+            ],
+            "combinator": "and"
+          }
+        }
+      },
+      {
+        "id": "c45956cb-ae7c-4d37-8143-47a0fe4e7d0e",
+        "name": "Expand Incidents for Evidence Router",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          1024,
+          128
+        ],
+        "parameters": {
+          "mode": "runOnceForAllItems",
+          "language": "javaScript",
+          "jsCode": "const d = $('Compute SHA-256 Directive Hash and Diff').first().json || {};\nconst p = $('Persist Baselines and Incidents in Postgres').first().json || {};\nconst created = Array.isArray(p.created_incidents) ? p.created_incidents : [];\nreturn created.map((inc) => ({\n  json: {\n    incident_id: Number(inc.id || 0),\n    incident_code: String(inc.incident_code || ''),\n    client_name: String(d.client_name || ''),\n    domain_key: String(d.domain_key || ''),\n    url: String(inc.url || ''),\n    incident_type: String(inc.incident_type || ''),\n    severity: String(inc.severity || 'high'),\n    diff_summary: String(inc.diff_summary || ''),\n    baseline_hash: String(inc.baseline_hash || ''),\n    observed_hash: String(inc.observed_hash || ''),\n    raw_snapshot_json: JSON.stringify(inc.raw_snapshot || {}),\n    rendered_snapshot_json: JSON.stringify(inc.rendered_snapshot || {}),\n    dev_alert_email: String(d.dev_alert_email || 'seo-devs@local.test'),\n    is_transient: String(inc.incident_type || '') === 'TRANSIENT_TIMEOUT'\n  }\n}));"
+        }
+      },
+      {
+        "id": "9a3213ec-fd5e-4e43-a2e4-f406f0d2ded4",
+        "name": "Invoke Sub-WF 3 Evidence and Error Router",
+        "type": "n8n-nodes-base.executeWorkflow",
+        "typeVersion": 1.4,
+        "position": [
+          1248,
+          128
+        ],
+        "parameters": {
+          "source": "database",
+          "workflowId": {
+            "__rl": true,
+            "mode": "id",
+            "value": "MzNfcsn6RCBo5DvD"
+          },
+          "mode": "each",
+          "options": {
+            "waitForSubWorkflow": true
+          },
+          "workflowInputs": {
+            "mappingMode": "defineBelow",
+            "value": {
+              "incident_id": "={{ Number($json.incident_id || 0) }}",
+              "incident_code": "={{ String($json.incident_code || '') }}",
+              "client_name": "={{ String($json.client_name || '') }}",
+              "domain_key": "={{ String($json.domain_key || '') }}",
+              "url": "={{ String($json.url || '') }}",
+              "incident_type": "={{ String($json.incident_type || '') }}",
+              "severity": "={{ String($json.severity || 'high') }}",
+              "diff_summary": "={{ String($json.diff_summary || '') }}",
+              "baseline_hash": "={{ String($json.baseline_hash || '') }}",
+              "observed_hash": "={{ String($json.observed_hash || '') }}",
+              "raw_snapshot_json": "={{ String($json.raw_snapshot_json || '{}') }}",
+              "rendered_snapshot_json": "={{ String($json.rendered_snapshot_json || '{}') }}",
+              "dev_alert_email": "={{ String($json.dev_alert_email || 'seo-devs@local.test') }}",
+              "is_transient": "={{ Boolean($json.is_transient) }}"
+            },
+            "schema": [
+              {
+                "id": "incident_id",
+                "displayName": "incident_id",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "number"
+              },
+              {
+                "id": "incident_code",
+                "displayName": "incident_code",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "client_name",
+                "displayName": "client_name",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "domain_key",
+                "displayName": "domain_key",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "url",
+                "displayName": "url",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "incident_type",
+                "displayName": "incident_type",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "severity",
+                "displayName": "severity",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "diff_summary",
+                "displayName": "diff_summary",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "baseline_hash",
+                "displayName": "baseline_hash",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "observed_hash",
+                "displayName": "observed_hash",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "raw_snapshot_json",
+                "displayName": "raw_snapshot_json",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "rendered_snapshot_json",
+                "displayName": "rendered_snapshot_json",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "dev_alert_email",
+                "displayName": "dev_alert_email",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "string"
+              },
+              {
+                "id": "is_transient",
+                "displayName": "is_transient",
+                "required": false,
+                "defaultMatch": false,
+                "display": true,
+                "canBeUsedToMatch": true,
+                "type": "boolean"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "8a6bb85b-dedf-4162-95da-29b810f1da6f",
+        "name": "Compile Diff Result With Incidents",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          1472,
+          128
+        ],
+        "parameters": {
+          "mode": "runOnceForAllItems",
+          "language": "javaScript",
+          "jsCode": "const d = $('Compute SHA-256 Directive Hash and Diff').first().json || {};\nconst p = $('Persist Baselines and Incidents in Postgres').first().json || {};\nconst routed = $input.all().map((i) => i.json || {});\nconst created = Array.isArray(p.created_incidents) ? p.created_incidents : [];\nconst byId = {};\nfor (const r of routed) { byId[String(r.incident_id)] = r; }\nconst mergedIncidents = created.map((c) => {\n  const r = byId[String(c.id)] || {};\n  return {\n    incident_id: c.id,\n    incident_code: c.incident_code,\n    url: c.url,\n    incident_type: c.incident_type,\n    severity: c.severity,\n    status: c.status,\n    baseline_hash: c.baseline_hash,\n    observed_hash: c.observed_hash,\n    diff_summary: c.diff_summary,\n    evidence_pdf_minio_key: r.evidence_pdf_minio_key || '',\n    pdf_size_bytes: Number(r.pdf_size_bytes || 0),\n    dev_email_sent: Boolean(r.dev_email_sent),\n    router_execution_id: String(r.router_execution_id || '')\n  };\n});\nreturn [{\n  json: {\n    ok: true,\n    status: 'incidents_detected',\n    domain_id: d.domain_id,\n    domain_key: d.domain_key,\n    client_name: d.client_name,\n    robots_txt_status: d.robots_txt_status,\n    sitemap_valid: d.sitemap_valid,\n    urls_evaluated: d.urls_evaluated,\n    baselines_saved: Number(p.baselines_saved || 0),\n    incidents_created: mergedIncidents.length,\n    saved_baselines: p.saved_baselines || [],\n    incidents: mergedIncidents,\n    wayback_metadata: d.wayback_metadata || {},\n    inspector_execution_id: d.inspector_execution_id,\n    diff_execution_id: String($execution.id),\n    router_execution_ids: routed.map((r) => String(r.router_execution_id || '')).filter(Boolean)\n  }\n}];"
+        }
+      },
+      {
+        "id": "185ee4e3-d4d8-4b18-9849-393b7dab9acd",
+        "name": "Compile Clean Baseline Diff Result",
+        "type": "n8n-nodes-base.set",
+        "typeVersion": 3.4,
+        "position": [
+          1136,
+          192
+        ],
+        "parameters": {
+          "mode": "manual",
+          "includeOtherFields": false,
+          "assignments": {
+            "assignments": [
+              {
+                "id": "ok",
+                "name": "ok",
+                "value": "={{ true }}",
+                "type": "boolean"
+              },
+              {
+                "id": "st",
+                "name": "status",
+                "value": "clean",
+                "type": "string"
+              },
+              {
+                "id": "did",
+                "name": "domain_id",
+                "value": "={{ $('Compute SHA-256 Directive Hash and Diff').item.json.domain_id }}",
+                "type": "number"
+              },
+              {
+                "id": "dk",
+                "name": "domain_key",
+                "value": "={{ $('Compute SHA-256 Directive Hash and Diff').item.json.domain_key }}",
+                "type": "string"
+              },
+              {
+                "id": "cn",
+                "name": "client_name",
+                "value": "={{ $('Compute SHA-256 Directive Hash and Diff').item.json.client_name }}",
+                "type": "string"
+              },
+              {
+                "id": "rs",
+                "name": "robots_txt_status",
+                "value": "={{ $('Compute SHA-256 Directive Hash and Diff').item.json.robots_txt_status }}",
+                "type": "number"
+              },
+              {
+                "id": "sv",
+                "name": "sitemap_valid",
+                "value": "={{ $('Compute SHA-256 Directive Hash and Diff').item.json.sitemap_valid }}",
+                "type": "boolean"
+              },
+              {
+                "id": "ue",
+                "name": "urls_evaluated",
+                "value": "={{ $('Compute SHA-256 Directive Hash and Diff').item.json.urls_evaluated }}",
+                "type": "number"
+              },
+              {
+                "id": "bs",
+                "name": "baselines_saved",
+                "value": "={{ Number($('Persist Baselines and Incidents in Postgres').item.json.baselines_saved || 0) }}",
+                "type": "number"
+              },
+              {
+                "id": "ic",
+                "name": "incidents_created",
+                "value": "={{ 0 }}",
+                "type": "number"
+              },
+              {
+                "id": "sb",
+                "name": "saved_baselines",
+                "value": "={{ $('Persist Baselines and Incidents in Postgres').item.json.saved_baselines || [] }}",
+                "type": "array"
+              },
+              {
+                "id": "inc",
+                "name": "incidents",
+                "value": "={{ [] }}",
+                "type": "array"
+              },
+              {
+                "id": "wb",
+                "name": "wayback_metadata",
+                "value": "={{ $('Compute SHA-256 Directive Hash and Diff').item.json.wayback_metadata || {} }}",
+                "type": "object"
+              },
+              {
+                "id": "iex",
+                "name": "inspector_execution_id",
+                "value": "={{ $('Compute SHA-256 Directive Hash and Diff').item.json.inspector_execution_id }}",
+                "type": "string"
+              },
+              {
+                "id": "dex",
+                "name": "diff_execution_id",
+                "value": "={{ String($execution.id) }}",
+                "type": "string"
+              },
+              {
+                "id": "rex",
+                "name": "router_execution_ids",
+                "value": "={{ [] }}",
+                "type": "array"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "0d91c680-bc4f-4764-bee3-fd7984bd28b1",
+        "name": "Receive SEO HITL Triage Webhook",
+        "type": "n8n-nodes-base.webhook",
+        "typeVersion": 2.2,
+        "position": [
+          0,
+          704
+        ],
+        "parameters": {
+          "httpMethod": "POST",
+          "path": "p09/triage",
+          "authentication": "none",
+          "responseMode": "responseNode"
+        },
+        "webhookId": "c42019ac-1b3e-4f75-b8dc-d0e84084a21e"
+      },
+      {
+        "id": "47a066ed-8ce8-45a9-9573-2d657ca0d4fa",
+        "name": "Validate HITL Triage Payload",
+        "type": "n8n-nodes-base.set",
+        "typeVersion": 3.4,
+        "position": [
+          224,
+          704
+        ],
+        "parameters": {
+          "mode": "manual",
+          "includeOtherFields": false,
+          "assignments": {
+            "assignments": [
+              {
+                "id": "val",
+                "name": "validation",
+                "type": "object",
+                "value": "={{ (() => { const b = $('Receive SEO HITL Triage Webhook').item.json.body || $('Receive SEO HITL Triage Webhook').item.json || {}; const errors = []; const incId = b.incident_id !== undefined && b.incident_id !== null && String(b.incident_id).trim() !== '' ? Number(b.incident_id) : 0; const incCode = typeof b.incident_code === 'string' ? b.incident_code.trim() : ''; const decision = String(b.decision || '').trim().toLowerCase(); const actor = String(b.actor || 'seo-engineer').trim(); const notes = String(b.notes || '').trim(); const validDecisions = ['intentional_change', 'acknowledge_rollback']; if ((!Number.isInteger(incId) || incId <= 0) && !incCode) errors.push({ field: 'incident_id', issue: 'provide positive integer incident_id or non-empty incident_code' }); if (!validDecisions.includes(decision)) errors.push({ field: 'decision', issue: 'must be intentional_change or acknowledge_rollback' }); return { valid: errors.length === 0, incident_id: Number.isInteger(incId) && incId > 0 ? incId : 0, incident_code: incCode, decision, actor, notes, details: errors, requiredSchema: { incident_id: 'integer (or incident_code string)', decision: 'intentional_change | acknowledge_rollback', actor: 'string (optional)', notes: 'string (optional)' } }; })() }}"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "34225dad-40cb-4a5b-985d-c45c04d38345",
+        "name": "Is Triage Payload Valid",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          448,
+          704
+        ],
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict"
+            },
+            "conditions": [
+              {
+                "leftValue": "={{ $('Validate HITL Triage Payload').item.json.validation.valid === true }}",
+                "operator": {
+                  "type": "boolean",
+                  "operation": "true"
+                }
+              }
+            ],
+            "combinator": "and"
+          }
+        }
+      },
+      {
+        "id": "449920c4-473a-4a48-a678-cabdca6ef5ac",
+        "name": "Apply HITL Triage and Baseline Update",
+        "type": "n8n-nodes-base.postgres",
+        "typeVersion": 2.8,
+        "position": [
+          672,
+          608
+        ],
+        "parameters": {
+          "operation": "executeQuery",
+          "query": "WITH target AS (SELECT * FROM proj09_seo.seo_incidents WHERE ($1::bigint > 0 AND id = $1::bigint) OR ($2 <> '' AND incident_code = $2) LIMIT 1), upd_inc AS (UPDATE proj09_seo.seo_incidents inc SET status = CASE WHEN $3 = 'intentional_change' THEN 'resolved_intentional' ELSE 'rollback_triggered' END, triage_decision = $3, triaged_by = $4, triage_notes = COALESCE(NULLIF($5, ''), inc.triage_notes), triaged_at = NOW(), updated_at = NOW() FROM target t WHERE inc.id = t.id RETURNING inc.*), upd_base AS (INSERT INTO proj09_seo.url_baselines (domain_id, url, path, directive_hash, raw_http_status, raw_x_robots_tag, raw_meta_robots, raw_canonical, rendered_http_status, rendered_meta_robots, rendered_canonical, robots_txt_status, robots_disallowed, sitemap_valid, canonical_target_status, baseline_status, last_scanned_at, updated_at) SELECT t.domain_id, t.url, COALESCE(t.observed_snapshot->>'path', '/'), t.observed_hash, COALESCE((t.observed_snapshot->>'raw_http_status')::int, 200), COALESCE(t.observed_snapshot->>'raw_x_robots_tag', ''), COALESCE(t.observed_snapshot->>'raw_meta_robots', ''), COALESCE(t.observed_snapshot->>'raw_canonical', ''), COALESCE((t.observed_snapshot->>'rendered_http_status')::int, 200), COALESCE(t.observed_snapshot->>'rendered_meta_robots', ''), COALESCE(t.observed_snapshot->>'rendered_canonical', ''), COALESCE((t.observed_snapshot->>'robots_txt_status')::int, 200), COALESCE((t.observed_snapshot->>'robots_disallowed')::boolean, FALSE), COALESCE((t.observed_snapshot->>'sitemap_valid')::boolean, TRUE), COALESCE((t.observed_snapshot->>'canonical_target_status')::int, 200), 'accepted_intentional', NOW(), NOW() FROM target t WHERE $3 = 'intentional_change' AND t.domain_id IS NOT NULL AND t.observed_hash <> '' ON CONFLICT (url) DO UPDATE SET directive_hash = EXCLUDED.directive_hash, raw_http_status = EXCLUDED.raw_http_status, raw_x_robots_tag = EXCLUDED.raw_x_robots_tag, raw_meta_robots = EXCLUDED.raw_meta_robots, raw_canonical = EXCLUDED.raw_canonical, rendered_http_status = EXCLUDED.rendered_http_status, rendered_meta_robots = EXCLUDED.rendered_meta_robots, rendered_canonical = EXCLUDED.rendered_canonical, robots_txt_status = EXCLUDED.robots_txt_status, robots_disallowed = EXCLUDED.robots_disallowed, sitemap_valid = EXCLUDED.sitemap_valid, canonical_target_status = EXCLUDED.canonical_target_status, baseline_status = 'accepted_intentional', last_scanned_at = NOW(), updated_at = NOW() RETURNING url, directive_hash, baseline_status) SELECT u.id AS incident_id, u.incident_code, u.url, u.incident_type, u.status AS incident_status, u.triage_decision, u.triaged_by, u.triage_notes, u.baseline_hash AS previous_baseline_hash, u.observed_hash, COALESCE(b.directive_hash, u.baseline_hash) AS current_baseline_hash, COALESCE(b.baseline_status, 'unchanged') AS baseline_status FROM upd_inc u LEFT JOIN upd_base b ON b.url = u.url",
+          "options": {
+            "queryReplacement": "={{ [$('Validate HITL Triage Payload').item.json.validation.incident_id, $('Validate HITL Triage Payload').item.json.validation.incident_code, $('Validate HITL Triage Payload').item.json.validation.decision, $('Validate HITL Triage Payload').item.json.validation.actor, $('Validate HITL Triage Payload').item.json.validation.notes] }}"
+          }
+        },
+        "credentials": {
+          "postgres": {
+            "id": "cred_shared_postgres_01",
+            "name": "Shared Local Postgres"
+          }
+        },
+        "alwaysOutputData": true,
+        "onError": "continueErrorOutput"
+      },
+      {
+        "id": "d9331986-1e69-4b6d-8e82-28caa486ed93",
+        "name": "Was SEO Incident Found",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.2,
+        "position": [
+          896,
+          512
+        ],
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict"
+            },
+            "conditions": [
+              {
+                "leftValue": "={{ Boolean($('Apply HITL Triage and Baseline Update').item.json.incident_id) }}",
+                "operator": {
+                  "type": "boolean",
+                  "operation": "true"
+                }
+              }
+            ],
+            "combinator": "and"
+          }
+        }
+      },
+      {
+        "id": "d1a67a15-e37b-401e-8b2f-9fcc65ce8138",
+        "name": "Notify Sink HITL Triage Decision",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [
+          1168,
+          544
+        ],
+        "parameters": {
+          "method": "POST",
+          "url": "={{ ($env.SHARED_MOCK_SINK_URL || 'http://mock-sink:8091') + '/webhook/p09' }}",
+          "sendBody": true,
+          "contentType": "json",
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify({ event: 'seo_hitl_triage_applied', project: 'proj09_seo', incident_id: $('Apply HITL Triage and Baseline Update').item.json.incident_id, incident_code: $('Apply HITL Triage and Baseline Update').item.json.incident_code, url: $('Apply HITL Triage and Baseline Update').item.json.url, incident_type: $('Apply HITL Triage and Baseline Update').item.json.incident_type, incident_status: $('Apply HITL Triage and Baseline Update').item.json.incident_status, decision: $('Apply HITL Triage and Baseline Update').item.json.triage_decision, triaged_by: $('Apply HITL Triage and Baseline Update').item.json.triaged_by, current_baseline_hash: $('Apply HITL Triage and Baseline Update').item.json.current_baseline_hash, baseline_status: $('Apply HITL Triage and Baseline Update').item.json.baseline_status, triage_execution_id: String($execution.id), timestamp: $now.toISO() }) }}",
+          "options": {
+            "timeout": 6000
+          }
+        },
+        "onError": "continueRegularOutput"
+      },
+      {
+        "id": "a94bede5-5749-45d7-b19f-9398ec1a0770",
+        "name": "Respond 200 Triage Applied",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.5,
+        "position": [
+          1392,
+          544
+        ],
+        "parameters": {
+          "respondWith": "json",
+          "responseBody": "={{ JSON.stringify({ ok: true, incident_id: $('Apply HITL Triage and Baseline Update').item.json.incident_id, incident_code: $('Apply HITL Triage and Baseline Update').item.json.incident_code, url: $('Apply HITL Triage and Baseline Update').item.json.url, incident_type: $('Apply HITL Triage and Baseline Update').item.json.incident_type, incident_status: $('Apply HITL Triage and Baseline Update').item.json.incident_status, triage_decision: $('Apply HITL Triage and Baseline Update').item.json.triage_decision, triaged_by: $('Apply HITL Triage and Baseline Update').item.json.triaged_by, previous_baseline_hash: $('Apply HITL Triage and Baseline Update').item.json.previous_baseline_hash, current_baseline_hash: $('Apply HITL Triage and Baseline Update').item.json.current_baseline_hash, baseline_status: $('Apply HITL Triage and Baseline Update').item.json.baseline_status, execution_id: String($execution.id) }) }}",
+          "options": {
+            "responseCode": 200
+          }
+        }
+      },
+      {
+        "id": "a9b96148-00e3-414c-87ad-b2381913bffa",
+        "name": "Respond 404 Incident Not Found",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.5,
+        "position": [
+          1280,
+          608
+        ],
+        "parameters": {
+          "respondWith": "json",
+          "responseBody": "={{ JSON.stringify({ ok: false, error: 'not_found', message: 'SEO incident not found in proj09_seo.seo_incidents', incident_id: $('Validate HITL Triage Payload').item.json.validation.incident_id, incident_code: $('Validate HITL Triage Payload').item.json.validation.incident_code }) }}",
+          "options": {
+            "responseCode": 404
+          }
+        }
+      },
+      {
+        "id": "e3c5fb16-675e-402a-be45-741b75cd3100",
+        "name": "Respond 400 Invalid Triage Payload",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.5,
+        "position": [
+          672,
+          800
+        ],
+        "parameters": {
+          "respondWith": "json",
+          "responseBody": "={{ JSON.stringify({ ok: false, error: 'validation_error', message: 'Invalid HITL triage payload', details: $('Validate HITL Triage Payload').item.json.validation.details, request_schema: $('Validate HITL Triage Payload').item.json.validation.requiredSchema }) }}",
+          "options": {
+            "responseCode": 400
+          }
+        }
+      },
+      {
+        "id": "8a357fd3-baf3-490d-a543-d4c02149f77e",
+        "name": "Respond 500 Triage DB Error",
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.5,
+        "position": [
+          896,
+          704
+        ],
+        "parameters": {
+          "respondWith": "json",
+          "responseBody": "={{ JSON.stringify({ ok: false, error: 'database_error', message: String($json.error || 'Failed to apply HITL triage'), execution_id: String($execution.id) }) }}",
+          "options": {
+            "responseCode": 500
+          }
+        }
+      },
+      {
+        "id": "d283ba48-54a6-4881-ad1f-3c187d151bc5",
+        "name": "SEO Incident HITL Triage Form",
+        "type": "n8n-nodes-base.formTrigger",
+        "typeVersion": 2.6,
+        "position": [
+          0,
+          1024
+        ],
+        "parameters": {
+          "authentication": "none",
+          "formTitle": "Technical SEO Regression HITL Triage",
+          "formDescription": "Approve an intentional SEO deployment (updates Postgres SHA-256 baseline) or acknowledge and trigger a rollback alert.",
+          "responseMode": "onReceived",
+          "formFields": {
+            "values": [
+              {
+                "fieldLabel": "Incident Code",
+                "fieldName": "incident_code",
+                "fieldType": "text",
+                "placeholder": "INC-RAW_VS_RENDERED_DRIFT-...",
+                "requiredField": true
+              },
+              {
+                "fieldLabel": "Triage Decision",
+                "fieldName": "decision",
+                "fieldType": "dropdown",
+                "requiredField": true,
+                "fieldOptions": {
+                  "values": [
+                    {
+                      "option": "acknowledge_rollback"
+                    },
+                    {
+                      "option": "intentional_change"
+                    }
+                  ]
+                }
+              },
+              {
+                "fieldLabel": "Triaged By",
+                "fieldName": "actor",
+                "fieldType": "text",
+                "placeholder": "e.g. lead.seo",
+                "requiredField": true
+              },
+              {
+                "fieldLabel": "Triage Notes",
+                "fieldName": "notes",
+                "fieldType": "textarea",
+                "placeholder": "Release ticket or rollback details",
+                "requiredField": false
+              }
+            ]
+          },
+          "options": {
+            "path": "p09/triage-form",
+            "appendAttribution": false,
+            "buttonLabel": "Apply SEO Triage Decision"
+          }
+        },
+        "webhookId": "e48c269a-dd43-4783-96b2-b27dad5d4c47"
+      },
+      {
+        "id": "3055c0ab-3220-47b5-9e4e-bfc6ab1ce41e",
+        "name": "Apply Form Triage in Postgres",
+        "type": "n8n-nodes-base.postgres",
+        "typeVersion": 2.8,
+        "position": [
+          272,
+          1152
+        ],
+        "parameters": {
+          "operation": "executeQuery",
+          "query": "WITH target AS (SELECT * FROM proj09_seo.seo_incidents WHERE incident_code = $1 LIMIT 1), upd_inc AS (UPDATE proj09_seo.seo_incidents inc SET status = CASE WHEN $2 = 'intentional_change' THEN 'resolved_intentional' ELSE 'rollback_triggered' END, triage_decision = $2, triaged_by = $3, triage_notes = $4, triaged_at = NOW(), updated_at = NOW() FROM target t WHERE inc.id = t.id RETURNING inc.*), upd_base AS (UPDATE proj09_seo.url_baselines b SET directive_hash = t.observed_hash, baseline_status = 'accepted_intentional', updated_at = NOW() FROM target t WHERE $2 = 'intentional_change' AND b.url = t.url AND t.observed_hash <> '' RETURNING b.url, b.directive_hash) SELECT u.id, u.incident_code, u.status, u.triage_decision, u.triaged_by FROM upd_inc u",
+          "options": {
+            "queryReplacement": "={{ [String($json.incident_code || '').trim(), String($json.decision || 'acknowledge_rollback').trim().toLowerCase(), String($json.actor || 'form-user').trim(), String($json.notes || '').trim()] }}"
+          }
+        },
+        "credentials": {
+          "postgres": {
+            "id": "cred_shared_postgres_01",
+            "name": "Shared Local Postgres"
+          }
+        },
+        "onError": "continueRegularOutput"
+      },
+      {
+        "id": "b0428212-bc64-40be-a625-d0f86545ed48",
+        "name": "Notify Sink Form Triage Decision",
+        "type": "n8n-nodes-base.httpRequest",
+        "typeVersion": 4.5,
+        "position": [
+          496,
+          1152
+        ],
+        "parameters": {
+          "method": "POST",
+          "url": "={{ ($env.SHARED_MOCK_SINK_URL || 'http://mock-sink:8091') + '/webhook/p09' }}",
+          "sendBody": true,
+          "contentType": "json",
+          "specifyBody": "json",
+          "jsonBody": "={{ JSON.stringify({ event: 'seo_hitl_form_triage', project: 'proj09_seo', incident_id: $json.id || null, incident_code: $json.incident_code || '', status: $json.status || '', decision: $json.triage_decision || '', triaged_by: $json.triaged_by || '', timestamp: $now.toISO() }) }}",
+          "options": {
+            "timeout": 6000
+          }
+        },
+        "onError": "continueRegularOutput"
+      }
+    ],
+    "connections": {
+      "When Called to Diff SEO Directives": {
+        "main": [
+          [
+            {
+              "node": "Load Existing Domain Baselines",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Load Existing Domain Baselines": {
+        "main": [
+          [
+            {
+              "node": "Is First-Time Domain Onboarding",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Is First-Time Domain Onboarding": {
+        "main": [
+          [
+            {
+              "node": "Query Wayback Machine CDX API",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Compute SHA-256 Directive Hash and Diff",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Query Wayback Machine CDX API": {
+        "main": [
+          [
+            {
+              "node": "Compute SHA-256 Directive Hash and Diff",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Compute SHA-256 Directive Hash and Diff": {
+        "main": [
+          [
+            {
+              "node": "Persist Baselines and Incidents in Postgres",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Persist Baselines and Incidents in Postgres": {
+        "main": [
+          [
+            {
+              "node": "Were SEO Incidents Created",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Were SEO Incidents Created": {
+        "main": [
+          [
+            {
+              "node": "Expand Incidents for Evidence Router",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Compile Clean Baseline Diff Result",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Expand Incidents for Evidence Router": {
+        "main": [
+          [
+            {
+              "node": "Invoke Sub-WF 3 Evidence and Error Router",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Invoke Sub-WF 3 Evidence and Error Router": {
+        "main": [
+          [
+            {
+              "node": "Compile Diff Result With Incidents",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Receive SEO HITL Triage Webhook": {
+        "main": [
+          [
+            {
+              "node": "Validate HITL Triage Payload",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Validate HITL Triage Payload": {
+        "main": [
+          [
+            {
+              "node": "Is Triage Payload Valid",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Is Triage Payload Valid": {
+        "main": [
+          [
+            {
+              "node": "Apply HITL Triage and Baseline Update",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Respond 400 Invalid Triage Payload",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Apply HITL Triage and Baseline Update": {
+        "main": [
+          [
+            {
+              "node": "Was SEO Incident Found",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Respond 500 Triage DB Error",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Was SEO Incident Found": {
+        "main": [
+          [
+            {
+              "node": "Notify Sink HITL Triage Decision",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "Respond 404 Incident Not Found",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Notify Sink HITL Triage Decision": {
+        "main": [
+          [
+            {
+              "node": "Respond 200 Triage Applied",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "SEO Incident HITL Triage Form": {
+        "main": [
+          [
+            {
+              "node": "Apply Form Triage in Postgres",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "Apply Form Triage in Postgres": {
+        "main": [
+          [
+            {
+              "node": "Notify Sink Form Triage Decision",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "settings": {
+      "executionOrder": "v1",
+      "availableInMCP": true,
+      "errorWorkflow": "MzNfcsn6RCBo5DvD"
+    },
+    "staticData": null,
+    "meta": {
+      "aiBuilderAssisted": true,
+      "builderVariant": "mcp"
+    },
+    "nodeGroups": [
+      {
+        "id": "a28b09f5-71b4-482e-bc17-5e926fc58259",
+        "name": "Onboard Wayback and Diff Directives",
+        "nodeIds": [
+          "4fdb922f-0a5f-405b-a2eb-2a53427fbcf8",
+          "6fa8abf5-b758-46c7-8670-26bde3749503",
+          "0b0325cd-55bb-46d3-8d5a-8115eb7989bc",
+          "24b3c203-7744-454a-8882-8c302cb7dcdb",
+          "c4b90b0c-6599-42f4-8c91-28c868bf399b"
+        ],
+        "description": "Loads Postgres baselines, queries Wayback CDX on onboarding, computes SHA-256 directive diffs, and persists incidents."
+      },
+      {
+        "id": "2bbf1ddd-385d-4889-9d58-b4973e799ce5",
+        "name": "Route Incidents to Evidence PDF",
+        "nodeIds": [
+          "c45956cb-ae7c-4d37-8143-47a0fe4e7d0e",
+          "9a3213ec-fd5e-4e43-a2e4-f406f0d2ded4",
+          "8a6bb85b-dedf-4162-95da-29b810f1da6f"
+        ],
+        "description": "Fans out created SEO incidents to Sub-WF 3 for Gotenberg PDF archival, dev SMTP alerts, or transient Redis backoff."
+      },
+      {
+        "id": "f919e370-bde3-40c8-bf56-27f8910fd844",
+        "name": "Notify and Confirm HITL Triage",
+        "nodeIds": [
+          "d1a67a15-e37b-401e-8b2f-9fcc65ce8138",
+          "a94bede5-5749-45d7-b19f-9398ec1a0770"
+        ],
+        "description": "Broadcasts applied HITL triage decision (intentional_change or acknowledge_rollback) and responds HTTP 200."
+      },
+      {
+        "id": "5b4d575d-202e-4df2-a522-cd71b18b6e82",
+        "name": "Process n8n Triage Form",
+        "nodeIds": [
+          "3055c0ab-3220-47b5-9e4e-bfc6ab1ce41e",
+          "b0428212-bc64-40be-a625-d0f86545ed48"
+        ],
+        "description": "Applies HITL triage submitted via n8n Form p09/triage-form to Postgres incidents/baselines and notifies sink."
+      }
+    ],
+    "pinData": null,
+    "versionId": "094e16d8-4e50-46ba-9ce9-10961bb8c0ec",
+    "activeVersionId": "094e16d8-4e50-46ba-9ce9-10961bb8c0ec",
+    "versionCounter": 2,
+    "triggerCount": 2,
+    "sourceWorkflowId": null,
+    "tags": [
+      {
+        "updatedAt": "2026-11-26T04:00:15.445Z",
+        "createdAt": "2026-11-26T04:00:15.445Z",
+        "id": "xPDPA8oc8k6z2tyT",
+        "name": "subworkflow"
+      },
+      {
+        "updatedAt": "2026-11-26T08:04:44.817Z",
+        "createdAt": "2026-11-26T08:04:44.817Z",
+        "id": "eUBlaWM3SI3t2IPe",
+        "name": "hitl"
+      },
+      {
+        "updatedAt": "2026-11-26T16:04:13.238Z",
+        "createdAt": "2026-11-26T16:04:13.238Z",
+        "id": "xKnUAAEusrgI71NX",
+        "name": "proj09"
+      },
+      {
+        "updatedAt": "2026-11-26T16:04:13.254Z",
+        "createdAt": "2026-11-26T16:04:13.254Z",
+        "id": "a9y0Qe2dSjb6QmVa",
+        "name": "tech-seo"
+      }
+    ],
+    "shared": [
+      {
+        "updatedAt": "2026-11-26T16:16:58.202Z",
+        "createdAt": "2026-11-26T16:16:58.202Z",
+        "role": "workflow:owner",
+        "workflowId": "itBiQ2Gq8ti78T25",
+        "projectId": "xijPJHRZH6z7wTq3",
+        "project": {
+          "updatedAt": "2026-11-26T02:47:41.107Z",
+          "createdAt": "2026-11-26T02:19:55.645Z",
+          "id": "xijPJHRZH6z7wTq3",
+          "name": "ameer hamza <ameerhamza.ec+10@gmail.com>",
+          "type": "personal",
+          "icon": null,
+          "description": null,
+          "customTelemetryTags": [],
+          "creatorId": "8820c1ff-f529-4ec8-8c96-81b320d0ac54"
+        }
+      }
+    ],
+    "versionMetadata": {
+      "name": "Initial version",
+      "description": "Created with 24 nodes: When Called to Diff SEO Directives, Load Existing Domain Baselines, Is First-Time Domain Onboarding, Query Wayback Machine CDX API, Compute SHA-256 Directive Hash and Diff and 19 more"
+    }
+  }
+]
